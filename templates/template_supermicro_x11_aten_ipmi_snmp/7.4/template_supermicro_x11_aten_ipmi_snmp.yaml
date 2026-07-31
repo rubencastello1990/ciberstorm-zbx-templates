@@ -1,0 +1,1265 @@
+zabbix_export:
+  version: '7.4'
+  template_groups:
+    - uuid: e960332b3f6c46a1956486d4f3f99fce
+      name: Templates/Server hardware
+  templates:
+    - uuid: 35e76e5e6d1948ca8c6a0f390aff7301
+      template: 'Supermicro X11 ATEN IPMI SNMP'
+      name: 'Supermicro X11 ATEN IPMI SNMP'
+      description: |
+        Template for Supermicro X11 BMCs exposing ATEN-IPMI-MIB under enterprise .1.3.6.1.4.1.21317.
+        Built from ATEN-IPMI-MIB and a real walk of an X11DDW-L / SYS-1029P-WTR
+        with BMC firmware 1.74.19 and an AVAGO JBOD controller.
+        Uses numeric OIDs so the Zabbix server/proxy does not need local MIB files.
+        The captured BMC exposes the storage controller but no physical-drive or
+        logical-volume rows under .1.3.6.1.4.1.21317.1.7.2/.1.7.3. Those two
+        discovery rules are disabled by default. Aggregate HDD Temp and HDD Status
+        remain available through generic IPMI sensor discovery.
+        Maintained by CiberStorm.
+      vendor:
+        name: CiberStorm
+        version: 7.4-0
+      groups:
+        - name: Templates/Server hardware
+      macros:
+        - macro: '{$SNMP_COMMUNITY}'
+          value: public
+          description: 'Placeholder SNMP v1/v2c community. Override before production use.'
+        - macro: '{$SUPERMICRO.HDD.TEMP.WARN}'
+          value: '50'
+          description: 'Warning HDD temperature threshold in Celsius.'
+        - macro: '{$SUPERMICRO.HDD.TEMP.HIGH}'
+          value: '60'
+          description: 'High HDD temperature threshold in Celsius.'
+        - macro: '{$SUPERMICRO.SENSOR.UPDATE}'
+          value: 5m
+          description: 'Update interval for BMC sensor discovery and sensor items.'
+        - macro: '{$SUPERMICRO.SENSOR.MATCHES}'
+          value: '^(CPU[0-9]+ Temp|Inlet Temp|System Temp|Peripheral Temp|PCH Temp|P[0-9][_-]DIMM.* Temp|FAN[0-9]+|PS[0-9]+ Status|Chassis Intru|AOC_SAS.* Temp.*|HDD Temp.*|HDD Status.*)$'
+          description: 'Regex for X11 BMC sensor names to discover. Default keeps actionable sensors and skips internal voltage, VRM, empty PMEM, and empty M.2 sensors.'
+        - macro: '{$SUPERMICRO.STORAGE.UPDATE}'
+          value: 5m
+          description: 'Update interval for storage discovery and storage items.'
+        - macro: '{$SUPERMICRO.NODATA}'
+          value: 15m
+          description: 'Time without BMC SNMP data before raising a monitoring blind spot warning.'
+      items:
+        - uuid: b3746e5bfe984bd7a1488eb298ef62c1
+          name: 'BMC major version'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.5.1.0
+          key: supermicro.aten.bmc.version.major
+          delay: 1h
+          history: 7d
+          trends: 365d
+          value_type: UNSIGNED
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: d227d1d259d843468e72e9043f5804b3
+          name: 'BMC minor version'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.5.2.0
+          key: supermicro.aten.bmc.version.minor
+          delay: 1h
+          history: 7d
+          trends: 365d
+          value_type: UNSIGNED
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: fb1b1c08e7334b5a9a566125c540be95
+          name: 'BMC build version'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.5.7.0
+          key: supermicro.aten.bmc.version.build
+          delay: 1h
+          history: 7d
+          trends: 365d
+          value_type: UNSIGNED
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 1ada2739bc594299b3f2669a54a80554
+          name: 'BMC build date'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.5.3.0
+          key: supermicro.aten.bmc.build_date
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: bd75953a470d484dadc423866030e81e
+          name: 'BIOS version'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.5.4.0
+          key: supermicro.aten.bios.version
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 239eaa0c625c44a6963380ef9e93d4e7
+          name: 'BIOS build date'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.5.5.0
+          key: supermicro.aten.bios.build_date
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: c9be7eee14db4b59b2f387a7d884f66d
+          name: 'BMC hostname'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.5.6.0
+          key: supermicro.aten.bmc.hostname
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: d530fae19bbe422d910e6c0eb139c0a0
+          name: 'Motherboard serial number'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.6.1.0
+          key: supermicro.aten.system.serial
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          inventory_link: SERIALNO_A
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 096f0d1f63334a64a2b72767219fbec9
+          name: 'FRU product manufacturer'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.16.3.2.0
+          key: supermicro.aten.fru.product.manufacturer
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 4e14d160cf904804912cc5ecdea8e4de
+          name: 'FRU product model'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.16.3.4.0
+          key: supermicro.aten.fru.product.model
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: e994f150fee4447a9fbdf9a7905e2000
+          name: 'FRU product serial number'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.16.3.6.0
+          key: supermicro.aten.fru.product.serial
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: ebaed7f6a9d34ef19e3b78e0c7eda0ae
+          name: 'FRU board product name'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.16.2.3.0
+          key: supermicro.aten.fru.board.product
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 1de46228408a4732b5e580e5b4aab231
+          name: 'FRU chassis part number'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.16.1.2.0
+          key: supermicro.aten.fru.chassis.part_number
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 22915992390f4efcb5cc5cd9c2b16dc3
+          name: 'FRU chassis serial number'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.16.1.3.0
+          key: supermicro.aten.fru.chassis.serial
+          delay: 1h
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 0b6ffef3c2bc46f9b6d5d5f7b9b6128c
+          name: 'System power status'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.4.0
+          key: supermicro.aten.power.status
+          delay: 5m
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          valuemap:
+            name: 'ATEN IPMI power status'
+          tags:
+            - tag: component
+              value: power
+          triggers:
+            - uuid: f9355c42f1c1444b84e5b4267db7cb32
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.power.status)<>1'
+              name: 'Supermicro: System power is not on'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 21e175dbd2634c9c9df95a26593a03bf
+              expression: 'nodata(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.power.status,{$SUPERMICRO.NODATA})=1'
+              name: 'Supermicro: No SNMP data received from BMC'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: da09f47610f34188898492cfbaa25a33
+          name: 'SEL entries count'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.21317.1.2
+          key: supermicro.aten.sel.count
+          delay: 10m
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          tags:
+            - tag: component
+              value: eventlog
+          triggers:
+            - uuid: e43181865b804f99a88d2b68d34e3b91
+              expression: 'change(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.sel.count)>0'
+              name: 'Supermicro: New SEL event logged'
+              priority: WARNING
+              description: 'The BMC System Event Log counter increased. Review the IPMI SEL in the BMC because this may include events not exposed as direct SNMP health states.'
+              tags:
+                - tag: scope
+                  value: notice
+      discovery_rules:
+        - uuid: 8aebc6b3f50c4193ad4d26e89d895874
+          name: 'BMC sensor discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#SENSORINDEX},.1.3.6.1.4.1.21317.1.3.1.1,{#SENSORNAME},.1.3.6.1.4.1.21317.1.3.1.13]'
+          key: supermicro.aten.sensor.discovery
+          delay: '{$SUPERMICRO.SENSOR.UPDATE}'
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#SENSORNAME}'
+                value: '{$SUPERMICRO.SENSOR.MATCHES}'
+                formulaid: A
+          item_prototypes:
+            - uuid: 1bd8a728b3bf402fbb57fa8f9caa5064
+              name: 'Sensor [{#SENSORNAME}]: Reading'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.3.1.2.{#SNMPINDEX}'
+              key: 'supermicro.aten.sensor.reading[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.SENSOR.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: FLOAT
+              tags:
+                - tag: component
+                  value: sensor
+                - tag: sensor
+                  value: '{#SENSORNAME}'
+            - uuid: cc91fa90703c48a8859b80bab2b528b1
+              name: 'Sensor [{#SENSORNAME}]: Lower critical threshold'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.3.1.6.{#SNMPINDEX}'
+              key: 'supermicro.aten.sensor.lc[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.SENSOR.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: FLOAT
+              tags:
+                - tag: component
+                  value: sensor
+            - uuid: 664cec64b17b47ff881eebe239ec2b0f
+              name: 'Sensor [{#SENSORNAME}]: Upper critical threshold'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.3.1.9.{#SNMPINDEX}'
+              key: 'supermicro.aten.sensor.uc[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.SENSOR.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: FLOAT
+              tags:
+                - tag: component
+                  value: sensor
+            - uuid: 10a2682dbaab49bbb2692ae8f3776402
+              name: 'Sensor [{#SENSORNAME}]: Name'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.3.1.13.{#SNMPINDEX}'
+              key: 'supermicro.aten.sensor.name[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: sensor
+          trigger_prototypes:
+            - uuid: 1cb047aef8f3431d829f717bcb1554c1
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.sensor.reading[{#SNMPINDEX}])>last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.sensor.uc[{#SNMPINDEX}]) and last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.sensor.uc[{#SNMPINDEX}])>0'
+              name: 'Supermicro: Sensor [{#SENSORNAME}] is above upper critical threshold'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: performance
+            - uuid: d15abd0f0d334596b09c65916b70098b
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.sensor.reading[{#SNMPINDEX}])<last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.sensor.lc[{#SNMPINDEX}]) and last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.sensor.lc[{#SNMPINDEX}])>0'
+              name: 'Supermicro: Sensor [{#SENSORNAME}] is below lower critical threshold'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: performance
+        - uuid: 6eec1de424a047928ce111433293daf4
+          name: 'DIMM discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#DIMMINDEX},.1.3.6.1.4.1.21317.1.6.3.1.1,{#DIMMLOCATION},.1.3.6.1.4.1.21317.1.6.3.1.2,{#DIMMSERIAL},.1.3.6.1.4.1.21317.1.6.3.1.6,{#DIMMPARTNO},.1.3.6.1.4.1.21317.1.6.3.1.7,{#DIMMMANUFACTURER},.1.3.6.1.4.1.21317.1.6.3.1.8]'
+          key: supermicro.aten.dimm.discovery
+          delay: 1h
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#DIMMSERIAL}'
+                value: ^.+$
+                formulaid: A
+          item_prototypes:
+            - uuid: 8f0dc1bba56f48739a25e1cfd5f4e662
+              name: 'DIMM [{#DIMMLOCATION}]: Location'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.6.3.1.2.{#SNMPINDEX}'
+              key: 'supermicro.aten.dimm.location[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: memory
+            - uuid: 1b1480513cd64811bdedbe017155ed6f
+              name: 'DIMM [{#DIMMLOCATION}]: Maximum speed'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.6.3.1.3.{#SNMPINDEX}'
+              key: 'supermicro.aten.dimm.max_speed[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              units: MHz
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: memory
+            - uuid: fbf8f187d41c4538b2489419e2b91183
+              name: 'DIMM [{#DIMMLOCATION}]: Operating speed'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.6.3.1.4.{#SNMPINDEX}'
+              key: 'supermicro.aten.dimm.operating_speed[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              units: MHz
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: memory
+            - uuid: a07723c3422e43938f9ad2638edfb4d8
+              name: 'DIMM [{#DIMMLOCATION}]: Size'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.6.3.1.5.{#SNMPINDEX}'
+              key: 'supermicro.aten.dimm.size[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              units: MB
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: memory
+            - uuid: 492e40fcfcf14605963bf668a06ac2ec
+              name: 'DIMM [{#DIMMLOCATION}]: Serial number'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.6.3.1.6.{#SNMPINDEX}'
+              key: 'supermicro.aten.dimm.serial[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: memory
+            - uuid: 32538b2cb18a48db93779cfbebce404d
+              name: 'DIMM [{#DIMMLOCATION}]: Part number'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.6.3.1.7.{#SNMPINDEX}'
+              key: 'supermicro.aten.dimm.part_number[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: memory
+            - uuid: b2e04e04978f44d289638f8edcbc728f
+              name: 'DIMM [{#DIMMLOCATION}]: Manufacturer'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.6.3.1.8.{#SNMPINDEX}'
+              key: 'supermicro.aten.dimm.manufacturer[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: memory
+          trigger_prototypes:
+            - uuid: bc7b15b146a147a8b67b26ddf4a37b2b
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.dimm.size[{#SNMPINDEX}])=0'
+              name: 'Supermicro: DIMM [{#DIMMLOCATION}] reports zero size'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: capacity
+            - uuid: 2f643903765c48d39995e3a51cc080e0
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.dimm.operating_speed[{#SNMPINDEX}])=0'
+              name: 'Supermicro: DIMM [{#DIMMLOCATION}] reports zero operating speed'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: performance
+        - uuid: fc5434e440f446e1ad18395d89a3a7b5
+          name: 'Storage controller discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#CTRLINDEX},.1.3.6.1.4.1.21317.1.7.1.1.1,{#CTRLNAME},.1.3.6.1.4.1.21317.1.7.1.1.2]'
+          key: supermicro.aten.controller.discovery
+          delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+          item_prototypes:
+            - uuid: f6dd349b3c044a0785f86cf1a36a9b91
+              name: 'Controller [{#CTRLNAME}]: Product name'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.2.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.product[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: b91f31d655f44227a70f4826b808a416
+              name: 'Controller [{#CTRLNAME}]: Serial number'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.3.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.serial[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 146fe81c859145a9b4352592f5ca96d6
+              name: 'Controller [{#CTRLNAME}]: Package version'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.4.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.package[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: e9ca98d3456a4db08fbd9c84ded6fb0f
+              name: 'Controller [{#CTRLNAME}]: Firmware version'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.5.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.firmware[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 247fdf346b4242eb99efe3cf6b452498
+              name: 'Controller [{#CTRLNAME}]: BIOS version'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.6.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.bios[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 3198d121f16e4ef9be98b668b7e3e501
+              name: 'Controller [{#CTRLNAME}]: Boot block version'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.7.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.boot_block[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: e78d9c58350049769bb35ba2a7c7f2ee
+              name: 'Controller [{#CTRLNAME}]: Battery status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.8.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.battery[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 3bc81a0f37ce46f6ad8fb361fb85c70a
+              name: 'Controller [{#CTRLNAME}]: PCIe location'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.9.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.pcie_location[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: ea2bff8a8f2740ce81237e98a8cf6cd3
+              name: 'Controller [{#CTRLNAME}]: PCIe slot'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.1.1.10.{#SNMPINDEX}'
+              key: 'supermicro.aten.controller.pcie_slot[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+          trigger_prototypes:
+            - uuid: ccd8f4eedf22474ebf0c03bb32a83e0f
+              expression: 'find(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.controller.battery[{#SNMPINDEX}],,"regexp","(?i)^Optimal$")=0'
+              name: 'Supermicro: Controller [{#CTRLNAME}] battery status is not optimal'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 25014f95d28a418fa36555efb797e436
+          name: 'Physical drive discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#HDDINDEX},.1.3.6.1.4.1.21317.1.7.2.1.1,{#HDDMODEL},.1.3.6.1.4.1.21317.1.7.2.1.8,{#HDDSERIAL},.1.3.6.1.4.1.21317.1.7.2.1.10,{#HDDVENDOR},.1.3.6.1.4.1.21317.1.7.2.1.7]'
+          key: supermicro.aten.hdd.discovery
+          delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+          status: DISABLED
+          item_prototypes:
+            - uuid: f587795ae22c413e81dbf3af8ad27f84
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Controller number'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.2.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.controller[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: bb2f98afc7794724a7d8aff8d9e832a5
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Enclosure number'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.3.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.enclosure[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: fe0eae544b4e4c9e91429062e1703442
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Presence status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.4.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.status[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              valuemap:
+                name: 'ATEN IPMI present status'
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: c8a6765fd8614f99bfbe37bbf329757a
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Temperature'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.5.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.temperature[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              units: C
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: bb2f8c43902a46f89f381d0a569e31b0
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Capacity'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.6.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.capacity[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              units: GB
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 0efba701cf1a434fb6c1097998081b40
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Vendor'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.7.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.vendor[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: cb9f373a7e34419284ee8544f47348d2
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Model'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.8.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.model[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: c06c27afa1024dd3bc48e389a4e9271f
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Serial number'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.10.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.serial[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 21c046f52f254d03a844f8da77fe72fd
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Link speed'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.11.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.link_speed[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              valuemap:
+                name: 'ATEN IPMI HDD link speed'
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 4ec2a51c2b52460ab4d36c76beb19585
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Firmware state'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.12.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.fw_state[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              valuemap:
+                name: 'ATEN IPMI HDD firmware state'
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 6d44b189930d4e94938970fd92b33767
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Other error count'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.13.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.other_errors[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: e1b564cbf7c74c25b2e6203826db78c3
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Predicted fail count'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.14.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.predicted_fail[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: f6da28fbe6c143699ea7fe137209f759
+              name: 'Drive [{#HDDINDEX}] {#HDDMODEL}: Media error count'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.2.1.15.{#SNMPINDEX}'
+              key: 'supermicro.aten.hdd.media_errors[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+          trigger_prototypes:
+            - uuid: 0e20c6384dac459693bd39d0429d041e
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=17'
+              name: 'Supermicro: Drive [{#HDDINDEX}] {#HDDMODEL} is configured-bad'
+              priority: HIGH
+              description: 'ATEN-IPMI-MIB fwState=17: Configured-bad drive (data invalid).'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 6a5fca6175af4c17abd57da0c20c0991
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=1 or last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=16 or last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=20 or last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=32 or last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=128 or last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=130 or last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.fw_state[{#SNMPINDEX}])=144'
+              name: 'Supermicro: Drive [{#HDDINDEX}] {#HDDMODEL} firmware state needs attention'
+              priority: WARNING
+              description: 'Non-online firmware states excluding hot spare, host controlled, and configured-bad.'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: df1b2f4abb3e4842b86f2f368ee6c278
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.other_errors[{#SNMPINDEX}])>0'
+              name: 'Supermicro: Drive [{#HDDINDEX}] {#HDDMODEL} has other errors'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 9734a92d136f4437a3292cc65bcf08c5
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.predicted_fail[{#SNMPINDEX}])>0'
+              name: 'Supermicro: Drive [{#HDDINDEX}] {#HDDMODEL} has predicted failures'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 1bf8c94d12df4a3499ba9d24fc4d44f3
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.media_errors[{#SNMPINDEX}])>0'
+              name: 'Supermicro: Drive [{#HDDINDEX}] {#HDDMODEL} has media errors'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 572f4b7970f045d8812f7ae05b02d11b
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.temperature[{#SNMPINDEX}])>{$SUPERMICRO.HDD.TEMP.HIGH}'
+              name: 'Supermicro: Drive [{#HDDINDEX}] {#HDDMODEL} temperature is high'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: performance
+            - uuid: d80b815c61f24c9a844502a5c9c04af3
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.hdd.temperature[{#SNMPINDEX}])>{$SUPERMICRO.HDD.TEMP.WARN}'
+              name: 'Supermicro: Drive [{#HDDINDEX}] {#HDDMODEL} temperature is warning'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: performance
+        - uuid: 75ddb085596b4a68ba3d43502d79fc19
+          name: 'Logical volume discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#VOLINDEX},.1.3.6.1.4.1.21317.1.7.3.1.1,{#VOLNAME},.1.3.6.1.4.1.21317.1.7.3.1.12]'
+          key: supermicro.aten.volume.discovery
+          delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+          status: DISABLED
+          item_prototypes:
+            - uuid: df56c0d6a0f746bfba261cb7a1f367e6
+              name: 'Volume [{#VOLNAME}]: Presence status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.3.1.3.{#SNMPINDEX}'
+              key: 'supermicro.aten.volume.status[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              valuemap:
+                name: 'ATEN IPMI present status'
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 97c9d26c5f2244cdbe510080e36a402a
+              name: 'Volume [{#VOLNAME}]: Capacity'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.3.1.4.{#SNMPINDEX}'
+              key: 'supermicro.aten.volume.capacity[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              units: GB
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 2ea4b3535b4c4b898be3c83e49a9796a
+              name: 'Volume [{#VOLNAME}]: Primary RAID level'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.3.1.5.{#SNMPINDEX}'
+              key: 'supermicro.aten.volume.raid.primary[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: b5a0176b57134f538500d146cf40742c
+              name: 'Volume [{#VOLNAME}]: Number of devices'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.3.1.9.{#SNMPINDEX}'
+              key: 'supermicro.aten.volume.devices[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: daa9544d542d48b593347e31c53e0b08
+              name: 'Volume [{#VOLNAME}]: State'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.3.1.11.{#SNMPINDEX}'
+              key: 'supermicro.aten.volume.state[{#SNMPINDEX}]'
+              delay: '{$SUPERMICRO.STORAGE.UPDATE}'
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              valuemap:
+                name: 'ATEN IPMI volume state'
+              tags:
+                - tag: component
+                  value: storage
+            - uuid: 0339e045d4834829bbfb2bd5e7cd2305
+              name: 'Volume [{#VOLNAME}]: Name'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.7.3.1.12.{#SNMPINDEX}'
+              key: 'supermicro.aten.volume.name[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: storage
+          trigger_prototypes:
+            - uuid: 8b27cd14102647f0bc305180bd1b77c8
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.volume.state[{#SNMPINDEX}])=0'
+              name: 'Supermicro: Volume [{#VOLNAME}] is offline'
+              priority: DISASTER
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: bcd408cdc8f048a197c2425d4cff2444
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.volume.state[{#SNMPINDEX}])=2'
+              name: 'Supermicro: Volume [{#VOLNAME}] is degraded'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 127abcaf3087429fa8be934023a0ee79
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.volume.state[{#SNMPINDEX}])=1'
+              name: 'Supermicro: Volume [{#VOLNAME}] is partially degraded'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 0909a27821b8459e96a37d47d2b837b1
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.volume.status[{#SNMPINDEX}])<>1'
+              name: 'Supermicro: Volume [{#VOLNAME}] is not present'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 796cf8534b8741749e9e6380540dd74c
+          name: 'PSU discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#PSUINDEX},.1.3.6.1.4.1.21317.1.14.2.1.1,{#PSUSERIAL},.1.3.6.1.4.1.21317.1.14.2.1.13]'
+          key: supermicro.aten.psu.discovery
+          delay: 10m
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#PSUSERIAL}'
+                value: ^.+$
+                formulaid: A
+          item_prototypes:
+            - uuid: 948a4f385ad042a99ae74c29d28d33b1
+              name: 'PSU [{#PSUINDEX}]: Status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.14.2.1.2.{#SNMPINDEX}'
+              key: 'supermicro.aten.psu.status[{#SNMPINDEX}]'
+              delay: 5m
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              valuemap:
+                name: 'ATEN IPMI PSU status'
+              tags:
+                - tag: component
+                  value: psu
+            - uuid: 2496484042b44a3cbfd4a23fa6de815b
+              name: 'PSU [{#PSUINDEX}]: Input power'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.14.2.1.5.{#SNMPINDEX}'
+              key: 'supermicro.aten.psu.input_power[{#SNMPINDEX}]'
+              delay: 5m
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              units: W
+              tags:
+                - tag: component
+                  value: psu
+            - uuid: 76874af2439a42acb423de71e19dbd03
+              name: 'PSU [{#PSUINDEX}]: Output power'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.14.2.1.8.{#SNMPINDEX}'
+              key: 'supermicro.aten.psu.output_power[{#SNMPINDEX}]'
+              delay: 5m
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              units: W
+              tags:
+                - tag: component
+                  value: psu
+            - uuid: 06de678977704cf8b278a9541b3248ea
+              name: 'PSU [{#PSUINDEX}]: Temperature 1'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.14.2.1.9.{#SNMPINDEX}'
+              key: 'supermicro.aten.psu.temperature1[{#SNMPINDEX}]'
+              delay: 5m
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              units: C
+              tags:
+                - tag: component
+                  value: psu
+            - uuid: 024c5b7d942f47fa89504468dd90dfc2
+              name: 'PSU [{#PSUINDEX}]: Fan 1 RPM'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.14.2.1.11.{#SNMPINDEX}'
+              key: 'supermicro.aten.psu.fan1[{#SNMPINDEX}]'
+              delay: 5m
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              units: RPM
+              tags:
+                - tag: component
+                  value: psu
+            - uuid: d224beef22dc48fe9262e7ac0e4403f6
+              name: 'PSU [{#PSUINDEX}]: Serial number'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.14.2.1.13.{#SNMPINDEX}'
+              key: 'supermicro.aten.psu.serial[{#SNMPINDEX}]'
+              delay: 1h
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              tags:
+                - tag: component
+                  value: psu
+          trigger_prototypes:
+            - uuid: dd5f6eb856b24bb895ae50da5104ff46
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.psu.status[{#SNMPINDEX}])=0'
+              name: 'Supermicro: PSU [{#PSUINDEX}] has failed'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 44500f244d6a484d96f682009df2ad4e
+          name: 'NVMe discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#NVMEPRESENT},.1.3.6.1.4.1.21317.1.19.1.1.1]'
+          key: supermicro.aten.nvme.discovery
+          delay: 1h
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#NVMEPRESENT}'
+                value: ^1$
+                formulaid: A
+          item_prototypes:
+            - uuid: 4f00a07e89d44088a803e885f3b901fb
+              name: 'NVMe [{#SNMPINDEX}]: Health status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.19.1.1.1.{#SNMPINDEX}'
+              key: 'supermicro.aten.nvme.health[{#SNMPINDEX}]'
+              delay: 10m
+              history: 30d
+              trends: 365d
+              value_type: UNSIGNED
+              tags:
+                - tag: component
+                  value: nvme
+            - uuid: cad37155ef1c4487b08259b4338984c7
+              name: 'NVMe [{#SNMPINDEX}]: SMART status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.21317.1.19.1.1.6.{#SNMPINDEX}'
+              key: 'supermicro.aten.nvme.smart[{#SNMPINDEX}]'
+              delay: 10m
+              history: 30d
+              trends: '0'
+              value_type: CHAR
+              tags:
+                - tag: component
+                  value: nvme
+          trigger_prototypes:
+            - uuid: 49ea48eb5c2c4a1cbef3e38926113ca8
+              expression: 'last(/Supermicro X11 ATEN IPMI SNMP/supermicro.aten.nvme.health[{#SNMPINDEX}])>1'
+              name: 'Supermicro: NVMe [{#SNMPINDEX}] health needs attention'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability
+      valuemaps:
+        - uuid: 27dc5c281f694c86bdd9ee72ee6064f4
+          name: 'ATEN IPMI power status'
+          mappings:
+            - value: '0'
+              newvalue: poweroff
+            - value: '1'
+              newvalue: poweron
+            - value: '2'
+              newvalue: powerreset
+        - uuid: 44c2fe5b5be045aba1b2543ab987e508
+          name: 'ATEN IPMI present status'
+          mappings:
+            - value: '0'
+              newvalue: not present
+            - value: '1'
+              newvalue: present
+        - uuid: ecca910329e64f2fa972d8fd59ee72cc
+          name: 'ATEN IPMI PSU status'
+          mappings:
+            - value: '0'
+              newvalue: fail
+            - value: '1'
+              newvalue: good
+        - uuid: 23f02f2d8975436fb7e0056d1b87a18f
+          name: 'ATEN IPMI controller battery status'
+          mappings:
+            - value: '0'
+              newvalue: missing
+            - value: '1'
+              newvalue: charging
+            - value: '2'
+              newvalue: discharging
+            - value: '3'
+              newvalue: optimal
+            - value: '4'
+              newvalue: needs replacement
+        - uuid: 5f799a1d36914622a43a467773c9028a
+          name: 'ATEN IPMI HDD link speed'
+          mappings:
+            - value: '0'
+              newvalue: not defined
+            - value: '1'
+              newvalue: '1.5Gb/s SATA 150'
+            - value: '2'
+              newvalue: '3.0Gb/s'
+            - value: '3'
+              newvalue: '6.0Gb/s'
+            - value: '4'
+              newvalue: '12.0Gb/s'
+        - uuid: c3f54dea2051457da939514d95a1b291
+          name: 'ATEN IPMI HDD firmware state'
+          mappings:
+            - value: '0'
+              newvalue: unconfigured good
+            - value: '1'
+              newvalue: unconfigured bad
+            - value: '2'
+              newvalue: hot spare
+            - value: '16'
+              newvalue: configured good, data invalid
+            - value: '17'
+              newvalue: configured bad, data invalid
+            - value: '20'
+              newvalue: rebuilding
+            - value: '24'
+              newvalue: online
+            - value: '32'
+              newvalue: copyback
+            - value: '64'
+              newvalue: exposed to host
+            - value: '128'
+              newvalue: unconfigured shielded
+            - value: '130'
+              newvalue: hot spare shielded
+            - value: '144'
+              newvalue: configured shielded
+        - uuid: c1da84cb7ed54194a13c3d9b400a50bf
+          name: 'ATEN IPMI volume state'
+          mappings:
+            - value: '0'
+              newvalue: offline
+            - value: '1'
+              newvalue: partially degraded
+            - value: '2'
+              newvalue: degraded
+            - value: '3'
+              newvalue: optimal
