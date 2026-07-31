@@ -60,8 +60,8 @@ jobs:
 
           for attempt in $(seq 1 60); do
             if docker exec zabbix-ci-mysql \
-              mysqladmin ping --user=root \
-              --password="${MYSQL_ROOT_PASSWORD}" --silent; then
+              mysql --user=root --password="${MYSQL_ROOT_PASSWORD}" \
+              --execute='SELECT 1;' >/dev/null 2>&1; then
               break
             fi
             if [ "$attempt" -eq 60 ]; then
