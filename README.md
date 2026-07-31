@@ -21,6 +21,11 @@ Este repositorio nace para reunir esas plantillas y compartir con la comunidad l
 
 ## Plantillas disponibles
 
+### Supermicro
+
+- [`supermicro/x11`](supermicro/x11/README.md): plantilla SNMP para BMC ATEN/IPMI de servidores Supermicro X11, con requisitos, importación, configuración del host y diagnóstico.
+- [`supermicro/x12`](supermicro/x12/README.md): plantilla SNMP para BMC ATEN/IPMI de servidores Supermicro X12, con instrucciones específicas para sensores y almacenamiento.
+
 ### [Veeam Backup & Replication 13](Veeam-v13/)
 
 Actualmente incluimos dos implementaciones independientes para monitorizar Veeam Backup & Replication. La plantilla principal es la variante HTTP para las versiones 13.0 y 13.1, con negociación automática de la revisión REST. La variante PowerShell se conserva en paralelo para instalaciones antiguas o entornos sin la API REST disponible.
