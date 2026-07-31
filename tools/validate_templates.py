@@ -18,8 +18,9 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE_DIR = ROOT / "templates"
-UPSTREAM_FILE = ROOT / "upstream" / "template_veeam_backup_replication_http_zabbix_7.4.yaml"
+VEEAM_DIR = ROOT / "Veeam-v13"
+TEMPLATE_DIR = VEEAM_DIR / "templates"
+UPSTREAM_FILE = VEEAM_DIR / "upstream" / "template_veeam_backup_replication_http_zabbix_7.4.yaml"
 HTTP_ENABLED = TEMPLATE_DIR / "template_veeam_backup_replication_http_v13.yaml"
 HTTP_DISABLED = TEMPLATE_DIR / "template_veeam_backup_replication_http_v13_sessions_disabled.yaml"
 EXPECTED_UPSTREAM_SHA256 = "889f3b2cc19e25154c76a2e1a43c964b0abe78e306795c117ad798c96704a52a"
