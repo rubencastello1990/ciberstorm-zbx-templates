@@ -1,0 +1,761 @@
+zabbix_export:
+  version: '7.4'
+  template_groups:
+    - uuid: 178cbfcc291142b0b7de82ebf459a857
+      name: Templates/Applications
+  templates:
+    - uuid: 7cea4b1930f14e70b1fe8cc2af7998a5
+      template: 'Veeam Backup and Replication by PowerShell'
+      name: 'Veeam Backup and Replication by PowerShell'
+      description: |
+        Template for Veeam Backup and Replication installations where the REST API is not available.
+
+        About CiberStorm:
+          CiberStorm is a Spanish IT and cybersecurity MSP focused on practical,
+          reliable monitoring for real production environments. We develop Zabbix
+          integrations from operational needs and publish the reusable ones for
+          the wider community.
+          Professional services and more information: https://www.ciberstorm.com
+          Community templates: https://github.com/rubencastello1990/ciberstorm-zbx-templates
+
+        How it works:
+          1. Zabbix Agent or Agent2 receives the passive key veeam.ps.metrics.
+          2. Its fixed UserParameter starts veeam-ps-metrics.ps1 locally on the
+             Veeam Backup server using Windows PowerShell 5.1.
+          3. The collector loads the available Veeam PowerShell snap-in or module
+             and reads services, license, jobs and repository information.
+          4. One compressed JSON document is returned to the master item.
+          5. Dependent items and low-level discoveries extract all metrics from
+             that JSON, avoiding one PowerShell process per metric.
+          6. Unsupported cmdlets and collection failures are reported by area in
+             veeam.ps.errors without corrupting the JSON payload.
+          7. Session collection remains off by default to protect older Veeam
+             servers from slow queries and agent timeouts.
+
+        The template expects a Zabbix Agent or Agent2 UserParameter named `veeam.ps.metrics`.
+        The UserParameter must run `scripts/veeam-ps-metrics.ps1` locally on the Veeam Backup server.
+
+        Revision 0.1.0:
+          - Local PowerShell collector.
+          - Master JSON item with dependent items.
+          - Jobs discovery.
+          - Repositories discovery.
+          - License fields when `Get-VBRInstalledLicense` is available.
+
+        Quick install on the Veeam server:
+          1. Install Zabbix Agent 2 on the Veeam Backup server.
+          2. Create this folder if it does not exist:
+             C:\Program Files\Zabbix Agent 2\scripts
+          3. Copy the collector script to:
+             C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1
+          4. Create this folder if it does not exist:
+             C:\Program Files\Zabbix Agent 2\zabbix_agent2.d
+          5. Create this file:
+             C:\Program Files\Zabbix Agent 2\zabbix_agent2.d\veeam-powershell.conf
+          6. Put this content inside veeam-powershell.conf:
+             Timeout=30
+             UserParameter=veeam.ps.metrics,C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1"
+          7. Open:
+             C:\Program Files\Zabbix Agent 2\zabbix_agent2.conf
+          8. Make sure it contains this include line:
+             Include=C:\Program Files\Zabbix Agent 2\zabbix_agent2.d\*.conf
+             If it does not, add it at the end of the file.
+          9. Restart the agent:
+             Restart-Service "Zabbix Agent 2"
+          10. Test locally on the Veeam server:
+              & "C:\Program Files\Zabbix Agent 2\zabbix_agent2.exe" -t veeam.ps.metrics
+          11. Test from Zabbix server/proxy with a longer timeout:
+              zabbix_get -s <VEEAM_SERVER_IP> -k veeam.ps.metrics -t 30
+
+        Important:
+          - If the test returns "Unknown metric veeam.ps.metrics", the agent has not loaded the UserParameter file. Check the Include line and restart the agent.
+          - If the test returns "Timeout occurred while gathering data", check Timeout=30 in the Veeam server agent config and the Zabbix server/proxy Timeout setting. The default server/proxy timeout is often too low for the first PowerShell/Veeam collection.
+          - If the test returns JSON, the agent side is OK.
+          - Do not enable EnableRemoteCommands or UnsafeUserParameters for this template.
+          - Use Windows PowerShell 5.1 64-bit because older Veeam versions often expose snap-ins/modules there.
+          - The collector does not collect recent sessions by default to avoid timeouts on older Veeam servers. Jobs and repositories are still collected.
+      vendor:
+        name: CiberStorm
+        version: 0.1.0
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 09f2b39780a3457e8399d5530f7c6988
+          name: 'Get metrics'
+          key: veeam.ps.metrics
+          delay: 5m
+          history: '0'
+          value_type: TEXT
+          description: 'Master JSON payload collected locally by the Zabbix agent through PowerShell.'
+          timeout: 30s
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: f344262aa95b4f4890e63f21ab8db7f7
+              expression: 'nodata(/Veeam Backup and Replication by PowerShell/veeam.ps.metrics,15m)=1'
+              name: 'Veeam Backup: PowerShell metrics are not available'
+              priority: AVERAGE
+              description: 'The Zabbix agent did not return the PowerShell master JSON payload.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: e33c55f57a4240e4ba583ba4d39baa6c
+          name: 'Get errors'
+          type: DEPENDENT
+          key: veeam.ps.errors
+          value_type: TEXT
+          description: 'Collector errors reported by the local PowerShell script.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.error
+              error_handler: CUSTOM_VALUE
+              error_handler_params: ''
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: status
+          triggers:
+            - uuid: d32e8ef0409e4085abd3f9a09a3aad6e
+              expression: 'length(last(/Veeam Backup and Replication by PowerShell/veeam.ps.errors))>0'
+              name: 'Veeam Backup: There are errors in PowerShell collector'
+              opdata: '{ITEM.LASTVALUE1}'
+              priority: WARNING
+              description: 'The PowerShell collector completed, but at least one command failed or is unsupported.'
+              manual_close: 'YES'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: f88a870a8f19499190ce1c3afa06a58c
+          name: 'PowerShell: Get-VBRJob available'
+          type: DEPENDENT
+          key: veeam.ps.get_vbr_job.available
+          description: 'Returns 1 when the Veeam PowerShell command Get-VBRJob is available to the agent process.'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  try {
+                  	var data = JSON.parse(value);
+                  	return data.veeam && data.veeam.powershell && data.veeam.powershell.get_vbr_job_available ? 1 : 0;
+                  }
+                  catch (error) {
+                  	return 0;
+                  }
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: powershell
+          triggers:
+            - uuid: a204b840d9494099a994eaf3835e8a3d
+              expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.get_vbr_job.available)=0'
+              name: 'Veeam Backup: Veeam PowerShell cmdlets are not available'
+              priority: AVERAGE
+              description: 'The agent cannot access Get-VBRJob. Run the script locally on the Veeam server and check 64-bit PowerShell, module/snap-in availability, service account permissions, and execution policy.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: e618601e1c374276b5864d32cf05d113
+          name: 'Veeam: Version'
+          type: DEPENDENT
+          key: veeam.ps.version
+          value_type: TEXT
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.veeam.version.version
+              error_handler: CUSTOM_VALUE
+              error_handler_params: Unknown
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: system
+        - uuid: c05629dc5c414418931740025e77f30e
+          name: 'Services: Running'
+          type: DEPENDENT
+          key: veeam.ps.services.running
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.summary.veeam_services_running
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '0'
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: service
+          triggers:
+            - uuid: 846fc67ed4c24ee4876decba8ac4a3cd
+              expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.services.running)=0'
+              name: 'Veeam Backup: No Veeam services are running'
+              priority: HIGH
+              description: 'No Windows service with name Veeam* is currently running.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: c46dffe1a2984ca7a942e95e1a4b0e7e
+          name: 'Services: Total'
+          type: DEPENDENT
+          key: veeam.ps.services.total
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.summary.veeam_services_total
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '0'
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: service
+        - uuid: 41d0b03ab1744236a1764d82431ee66d
+          name: 'Jobs: Total'
+          type: DEPENDENT
+          key: veeam.ps.jobs.total
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.summary.jobs_total
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '0'
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: jobs
+        - uuid: 7fe974253cae45d3a599757cc42341c8
+          name: 'Jobs: Failed'
+          type: DEPENDENT
+          key: veeam.ps.jobs.failed
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.summary.jobs_failed
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '0'
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: jobs
+        - uuid: 20bfc39ef8d8452c974e54be2d916b9b
+          name: 'Jobs: Warning'
+          type: DEPENDENT
+          key: veeam.ps.jobs.warning
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.summary.jobs_warning
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '0'
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: jobs
+        - uuid: 9d3e94b042c84f618902fc6b1dd0c588
+          name: 'Repositories: Total'
+          type: DEPENDENT
+          key: veeam.ps.repositories.total
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.summary.repositories_total
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '0'
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: repository
+        - uuid: 755a795b6a784399b2f22fe77be5988a
+          name: 'License: Status'
+          type: DEPENDENT
+          key: veeam.ps.license.status
+          value_type: TEXT
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.license.status
+              error_handler: CUSTOM_VALUE
+              error_handler_params: Unknown
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: license
+        - uuid: d79a5e40888b4bf1b4068a83addae623
+          name: 'License: Expiration date'
+          type: DEPENDENT
+          key: veeam.ps.license.expiration_date
+          value_type: TEXT
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.license.expirationDate
+              error_handler: CUSTOM_VALUE
+              error_handler_params: Never
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: license
+        - uuid: 29f2dafbdaa24112a2b6e5092a19a612
+          name: 'License: Support expiration date'
+          type: DEPENDENT
+          key: veeam.ps.license.support_expiration_date
+          value_type: TEXT
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.license.supportExpirationDate
+              error_handler: CUSTOM_VALUE
+              error_handler_params: Never
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: license
+        - uuid: ce88b0879a5a48d8b540200847854a63
+          name: 'License: Days remaining'
+          type: DEPENDENT
+          key: veeam.ps.license.days_remaining
+          value_type: FLOAT
+          units: d
+          description: 'Returns 99999 when license expiration cannot be collected, to avoid false expiration alerts.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.license.daysRemaining
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '99999'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: license
+          triggers:
+            - uuid: 51ede330dabe4dcab8c2099f43ab0dd7
+              expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.license.days_remaining)<{$VEEAM.LICENSE.CRITICAL.DAYS}'
+              name: 'Veeam Backup: License expires in less than {$VEEAM.LICENSE.CRITICAL.DAYS} days'
+              opdata: '{ITEM.LASTVALUE1}'
+              priority: HIGH
+              description: 'The installed Veeam Backup and Replication license is close to expiration.'
+              manual_close: 'YES'
+              tags:
+                - tag: scope
+                  value: capacity
+            - uuid: e2bf117ce2bd48b38c63442648013835
+              expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.license.days_remaining)<{$VEEAM.LICENSE.WARNING.DAYS} and last(/Veeam Backup and Replication by PowerShell/veeam.ps.license.days_remaining)>={$VEEAM.LICENSE.CRITICAL.DAYS}'
+              name: 'Veeam Backup: License expires in less than {$VEEAM.LICENSE.WARNING.DAYS} days'
+              opdata: '{ITEM.LASTVALUE1}'
+              priority: WARNING
+              description: 'The installed Veeam Backup and Replication license is approaching expiration.'
+              manual_close: 'YES'
+              tags:
+                - tag: scope
+                  value: capacity
+        - uuid: cccaff1e8f6e4f72b5d11b3a053a17cc
+          name: 'License: Support days remaining'
+          type: DEPENDENT
+          key: veeam.ps.license.support_days_remaining
+          value_type: FLOAT
+          units: d
+          description: 'Returns 99999 when support expiration cannot be collected, to avoid false expiration alerts.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.license.supportDaysRemaining
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '99999'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: license
+          triggers:
+            - uuid: 210642d2d73d47ad87fabb72dfa07363
+              expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.license.support_days_remaining)<{$VEEAM.LICENSE.CRITICAL.DAYS}'
+              name: 'Veeam Backup: Support expires in less than {$VEEAM.LICENSE.CRITICAL.DAYS} days'
+              opdata: '{ITEM.LASTVALUE1}'
+              priority: HIGH
+              description: 'The installed Veeam Backup and Replication support contract is close to expiration.'
+              manual_close: 'YES'
+              tags:
+                - tag: scope
+                  value: capacity
+            - uuid: 8b49255132244c4f9f2812e71568634a
+              expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.license.support_days_remaining)<{$VEEAM.LICENSE.WARNING.DAYS} and last(/Veeam Backup and Replication by PowerShell/veeam.ps.license.support_days_remaining)>={$VEEAM.LICENSE.CRITICAL.DAYS}'
+              name: 'Veeam Backup: Support expires in less than {$VEEAM.LICENSE.WARNING.DAYS} days'
+              opdata: '{ITEM.LASTVALUE1}'
+              priority: WARNING
+              description: 'The installed Veeam Backup and Replication support contract is approaching expiration.'
+              manual_close: 'YES'
+              tags:
+                - tag: scope
+                  value: capacity
+      discovery_rules:
+        - uuid: 70b48cd94db849718e0780841a34bf5a
+          name: 'Jobs discovery'
+          type: DEPENDENT
+          key: veeam.ps.jobs.discovery
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#NAME}'
+                value: '{$VEEAM.JOB.NAME.MATCHES}'
+              - macro: '{#NAME}'
+                value: '{$VEEAM.JOB.NAME.NOT_MATCHES}'
+                operator: NOT_MATCHES_REGEX
+              - macro: '{#TYPE}'
+                value: '{$VEEAM.JOB.TYPE.MATCHES}'
+              - macro: '{#TYPE}'
+                value: '{$VEEAM.JOB.TYPE.NOT_MATCHES}'
+                operator: NOT_MATCHES_REGEX
+          description: 'Discovery of Veeam jobs collected by local PowerShell.'
+          item_prototypes:
+            - uuid: a44601ae70934297aaa0b15c2c734a65
+              name: 'Job [{#NAME}] [{#TYPE}]: Raw'
+              type: DEPENDENT
+              key: 'veeam.ps.job.raw[{#ID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.jobs.data[?(@.id == "{#ID}")].first()'
+              master_item:
+                key: veeam.ps.metrics
+              tags:
+                - tag: component
+                  value: jobs
+                - tag: job
+                  value: '{#NAME}'
+            - uuid: 091b8771c3a34d2a8dddbc44462cdba5
+              name: 'Job [{#NAME}] [{#TYPE}]: Last result'
+              type: DEPENDENT
+              key: 'veeam.ps.job.last_result[{#ID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.lastResult
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: Unknown
+              master_item:
+                key: 'veeam.ps.job.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: jobs
+                - tag: job
+                  value: '{#NAME}'
+              trigger_prototypes:
+                - uuid: b7bc104641a7474ab89ffe07dad00cc6
+                  expression: 'find(/Veeam Backup and Replication by PowerShell/veeam.ps.job.last_result[{#ID}],,"like","Failed")=1 or find(/Veeam Backup and Replication by PowerShell/veeam.ps.job.last_result[{#ID}],,"like","Error")=1'
+                  name: 'Veeam Backup: Job [{#NAME}] failed'
+                  priority: AVERAGE
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: availability
+                - uuid: 0e1482551fbd484ba6bc131c2327faff
+                  expression: 'find(/Veeam Backup and Replication by PowerShell/veeam.ps.job.last_result[{#ID}],,"like","Warning")=1'
+                  name: 'Veeam Backup: Job [{#NAME}] completed with warning'
+                  priority: WARNING
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: availability
+            - uuid: 307c543a0acc4e8ab5fbe3be2794cb7b
+              name: 'Job [{#NAME}] [{#TYPE}]: Last state'
+              type: DEPENDENT
+              key: 'veeam.ps.job.last_state[{#ID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.lastState
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: Unknown
+              master_item:
+                key: 'veeam.ps.job.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: jobs
+                - tag: job
+                  value: '{#NAME}'
+            - uuid: 77df0877f9cb493494aae6a95f6da806
+              name: 'Job [{#NAME}] [{#TYPE}]: Enabled'
+              type: DEPENDENT
+              key: 'veeam.ps.job.enabled[{#ID}]'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      try {
+                      	var data = JSON.parse(value);
+                      	return data.isEnabled ? 1 : 0;
+                      }
+                      catch (error) {
+                      	return 0;
+                      }
+              master_item:
+                key: 'veeam.ps.job.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: jobs
+                - tag: job
+                  value: '{#NAME}'
+              trigger_prototypes:
+                - uuid: 44e02ce2c6e8428f98b6089ed30f5952
+                  expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.job.enabled[{#ID}])=0'
+                  name: 'Veeam Backup: Job [{#NAME}] is disabled'
+                  priority: INFO
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: notice
+            - uuid: 099b655ca3804b90b300a2dbb17241e7
+              name: 'Job [{#NAME}] [{#TYPE}]: Last start time'
+              type: DEPENDENT
+              key: 'veeam.ps.job.last_start_time[{#ID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.lastStartTime
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: Never
+              master_item:
+                key: 'veeam.ps.job.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: jobs
+                - tag: job
+                  value: '{#NAME}'
+            - uuid: a8f91bd814b04872b0953f14fa5d378d
+              name: 'Job [{#NAME}] [{#TYPE}]: Platform'
+              type: DEPENDENT
+              key: 'veeam.ps.job.platform[{#ID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.platform
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: Other
+              master_item:
+                key: 'veeam.ps.job.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: jobs
+                - tag: job
+                  value: '{#NAME}'
+          master_item:
+            key: veeam.ps.metrics
+          lld_macro_paths:
+            - lld_macro: '{#ID}'
+              path: $.id
+            - lld_macro: '{#NAME}'
+              path: $.name
+            - lld_macro: '{#TYPE}'
+              path: $.type
+            - lld_macro: '{#PLATFORM}'
+              path: $.platform
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.jobs.data
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '[]'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+        - uuid: 47bf6a0f48fb4f988a02d258a1beb699
+          name: 'Repositories discovery'
+          type: DEPENDENT
+          key: veeam.ps.repositories.discovery
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#NAME}'
+                value: '{$VEEAM.REPOSITORY.NAME.MATCHES}'
+              - macro: '{#NAME}'
+                value: '{$VEEAM.REPOSITORY.NAME.NOT_MATCHES}'
+                operator: NOT_MATCHES_REGEX
+          description: 'Discovery of Veeam backup repositories collected by local PowerShell.'
+          item_prototypes:
+            - uuid: 16db5e498ef248af92679bbc757ae88a
+              name: 'Repository [{#NAME}]: Raw'
+              type: DEPENDENT
+              key: 'veeam.ps.repository.raw[{#ID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.repositories.data[?(@.id == "{#ID}")].first()'
+              master_item:
+                key: veeam.ps.metrics
+              tags:
+                - tag: component
+                  value: repository
+                - tag: repository
+                  value: '{#NAME}'
+            - uuid: 70d45c29aa074c80a0f540064f3dbfe4
+              name: 'Repository [{#NAME}]: Free space'
+              type: DEPENDENT
+              key: 'veeam.ps.repository.free_bytes[{#ID}]'
+              value_type: FLOAT
+              units: B
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      try {
+                      	var data = JSON.parse(value);
+                      	return data.freeBytes === null || typeof data.freeBytes === 'undefined' ? -1 : data.freeBytes;
+                      }
+                      catch (error) {
+                      	return -1;
+                      }
+              master_item:
+                key: 'veeam.ps.repository.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: repository
+                - tag: repository
+                  value: '{#NAME}'
+            - uuid: c844e3d457074cafb7672fe78c957ca1
+              name: 'Repository [{#NAME}]: Total space'
+              type: DEPENDENT
+              key: 'veeam.ps.repository.total_bytes[{#ID}]'
+              value_type: FLOAT
+              units: B
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      try {
+                      	var data = JSON.parse(value);
+                      	return data.totalBytes === null || typeof data.totalBytes === 'undefined' ? -1 : data.totalBytes;
+                      }
+                      catch (error) {
+                      	return -1;
+                      }
+              master_item:
+                key: 'veeam.ps.repository.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: repository
+                - tag: repository
+                  value: '{#NAME}'
+            - uuid: 20fb2d27c9c44203a4ad5ab95842810f
+              name: 'Repository [{#NAME}]: Free space percent'
+              type: DEPENDENT
+              key: 'veeam.ps.repository.free_percent[{#ID}]'
+              value_type: FLOAT
+              units: '%'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      try {
+                      	var data = JSON.parse(value);
+                      	return data.freePercent === null || typeof data.freePercent === 'undefined' ? -1 : data.freePercent;
+                      }
+                      catch (error) {
+                      	return -1;
+                      }
+              master_item:
+                key: 'veeam.ps.repository.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: repository
+                - tag: repository
+                  value: '{#NAME}'
+              trigger_prototypes:
+                - uuid: edcb436b58e54848a3cfaf8dc2005222
+                  expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.repository.free_percent[{#ID}])>=0 and last(/Veeam Backup and Replication by PowerShell/veeam.ps.repository.free_percent[{#ID}])<{$VEEAM.REPOSITORY.FREE.PCT.MIN}'
+                  name: 'Veeam Backup: Repository [{#NAME}] free space is low'
+                  opdata: '{ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: capacity
+          master_item:
+            key: veeam.ps.metrics
+          lld_macro_paths:
+            - lld_macro: '{#ID}'
+              path: $.id
+            - lld_macro: '{#NAME}'
+              path: $.name
+            - lld_macro: '{#TYPE}'
+              path: $.type
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.repositories.data
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '[]'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+      tags:
+        - tag: class
+          value: software
+        - tag: target
+          value: veeam
+      macros:
+        - macro: '{$VEEAM.JOB.NAME.MATCHES}'
+          value: '.*'
+          description: 'This macro is used in jobs discovery.'
+        - macro: '{$VEEAM.JOB.NAME.NOT_MATCHES}'
+          value: CHANGE_IF_NEEDED
+          description: 'This macro is used in jobs discovery.'
+        - macro: '{$VEEAM.JOB.TYPE.MATCHES}'
+          value: '.*'
+          description: 'This macro is used in jobs discovery.'
+        - macro: '{$VEEAM.JOB.TYPE.NOT_MATCHES}'
+          value: CHANGE_IF_NEEDED
+          description: 'This macro is used in jobs discovery.'
+        - macro: '{$VEEAM.LICENSE.CRITICAL.DAYS}'
+          value: '30'
+          description: 'Critical threshold for Veeam Backup and Replication license expiration, in days.'
+        - macro: '{$VEEAM.LICENSE.WARNING.DAYS}'
+          value: '60'
+          description: 'Warning threshold for Veeam Backup and Replication license expiration, in days.'
+        - macro: '{$VEEAM.REPOSITORY.FREE.PCT.MIN}'
+          value: '10'
+          description: 'Minimum free repository space percentage before a warning trigger is raised.'
+        - macro: '{$VEEAM.REPOSITORY.NAME.MATCHES}'
+          value: '.*'
+          description: 'This macro is used in repositories discovery.'
+        - macro: '{$VEEAM.REPOSITORY.NAME.NOT_MATCHES}'
+          value: CHANGE_IF_NEEDED
+          description: 'This macro is used in repositories discovery.'

@@ -1,0 +1,16 @@
+# Diagnostic output may contain infrastructure names and paths.
+veeam-v13-probe*.json
+*-veeam-probe*.json
+
+# Local tooling.
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+
+# Operating-system files.
+.DS_Store
+Thumbs.db
+Desktop.ini
