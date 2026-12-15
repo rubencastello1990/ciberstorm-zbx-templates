@@ -1,69 +1,64 @@
 # CiberStorm Zabbix Templates
 
-Plantillas y herramientas de monitorización desarrolladas a partir de necesidades reales, compartidas para ayudar a toda la comunidad de Zabbix.
+Plantillas y herramientas de monitorización desarrolladas a partir de necesidades reales y compartidas con la comunidad de Zabbix.
 
-> Estado: variante HTTP `1.0.0` y variante PowerShell legacy `0.1.0`, preparadas para Zabbix 7.4 o posterior. Antes de usarlas en producción, pruébalas contra un host no crítico y revisa los umbrales.
+> Community Zabbix templates for Windows security, Veeam backup monitoring and Supermicro hardware. Each project includes its own installation guide, requirements and limitations.
 
-## Propósito del repositorio
+## Catálogo de plantillas
 
-Somos [CiberStorm](https://www.ciberstorm.com), un pequeño MSP especializado en tecnologías de la información y ciberseguridad. Ayudamos a nuestros clientes a mantener sus entornos disponibles, protegidos y bajo control.
+| Área | Plantilla | Documentación |
+| --- | --- | --- |
+| Seguridad Windows | IIS — NemesIIS e IIS2Bleed | [Guía / EN & ES](Windows-IIS-CVEs/README.md) · [YAML](Windows-IIS-CVEs/templates/Zabbix_IIS_CVEs_2026-12_Standalone_v2.yaml) |
+| Backup | Veeam Backup & Replication 13 — HTTP y PowerShell | [Guía y descargas](Veeam-v13/README.md) |
+| Hardware | Supermicro X11 — ATEN/IPMI SNMP | [Guía](supermicro/x11/README.md) · [YAML](supermicro/x11/template_supermicro_x11_aten_ipmi_snmp.yaml) |
+| Hardware | Supermicro X12 — ATEN/IPMI SNMP | [Guía](supermicro/x12/README.md) · [YAML](supermicro/x12/template_supermicro_x12_aten_ipmi_snmp.yaml) |
 
-Como parte de nuestro trabajo diario monitorizamos con Zabbix infraestructuras, sistemas, copias de seguridad, redes, servicios y otros componentes críticos. Para hacerlo desarrollamos y adaptamos plantillas que resuelven necesidades reales de los entornos que gestionamos.
+## Seguridad Windows — IIS CVEs
 
-Este repositorio nace para reunir esas plantillas y compartir con la comunidad las que nos resultan útiles. Iremos incorporando nuevos desarrollos, mejoras y documentación con el objetivo de facilitar una monitorización práctica, fiable y reutilizable.
+**Nueva plantilla:** respuesta a las vulnerabilidades de diciembre de 2026 CVE-2026-142748 (NemesIIS) y CVE-2026-145705 (IIS2Bleed). Detecta la presencia de IIS, comprueba los niveles de parche de Windows y de las DLL de ASP.NET, y genera alertas en Zabbix. Es independiente de otras plantillas personalizadas y no necesita APIs externas.
 
-## Qué encontrarás aquí
+[Descargar YAML](Windows-IIS-CVEs/templates/Zabbix_IIS_CVEs_2026-12_Standalone_v2.yaml) · [Instalación, estados y limitaciones](Windows-IIS-CVEs/README.md)
 
-- Plantillas de Zabbix desarrolladas o adaptadas por CiberStorm.
-- Scripts y herramientas auxiliares para recopilar o comprobar métricas.
-- Documentación de instalación, configuración y diagnóstico.
-- Referencias a las plantillas originales cuando partimos de trabajos existentes.
+Se trata de una ayuda de monitorización del parcheado, no de un escáner completo ni de una garantía de ausencia de compromiso. Solo cubre las dos CVE indicadas. Prueba la importación y la recuperación de alertas en tu entorno antes de desplegarla.
 
-## Plantillas disponibles
+## Backup — Veeam Backup & Replication 13
 
-### Supermicro
+Dos implementaciones independientes: la variante HTTP para Veeam 13.0 y 13.1 (con negociación de revisión REST) y la variante PowerShell legacy para instalaciones sin API REST disponible.
 
-- [`supermicro/x11`](supermicro/x11/README.md): plantilla SNMP para BMC ATEN/IPMI de servidores Supermicro X11, con requisitos, importación, configuración del host y diagnóstico.
-- [`supermicro/x12`](supermicro/x12/README.md): plantilla SNMP para BMC ATEN/IPMI de servidores Supermicro X12, con instrucciones específicas para sensores y almacenamiento.
+| Variante | Descarga | Guía |
+| --- | --- | --- |
+| HTTP v13, sin sesiones (recomendada) | [YAML](Veeam-v13/templates/template_veeam_backup_replication_http_v13_sessions_disabled.yaml) | [Guía HTTP](Veeam-v13/README_HTTP_V13.md) |
+| HTTP v13, con sesiones | [YAML](Veeam-v13/templates/template_veeam_backup_replication_http_v13.yaml) | [Guía HTTP](Veeam-v13/README_HTTP_V13.md) |
+| PowerShell legacy | [YAML](Veeam-v13/templates/template_veeam_backup_replication_powershell.yaml) | [Guía PowerShell](Veeam-v13/README_POWERSHELL.md) |
 
-### [Veeam Backup & Replication 13](Veeam-v13/)
+Las dos variantes HTTP comparten nombre y UUID: elige una sola, ya que importar la otra sobrescribe la configuración. La variante sin sesiones evita la consulta a /api/v1/sessions. Todo el material de Veeam, incluidos scripts y procedencia, está en [Veeam-v13/](Veeam-v13/).
 
-Actualmente incluimos dos implementaciones independientes para monitorizar Veeam Backup & Replication. La plantilla principal es la variante HTTP para las versiones 13.0 y 13.1, con negociación automática de la revisión REST. La variante PowerShell se conserva en paralelo para instalaciones antiguas o entornos sin la API REST disponible.
+## Hardware — Supermicro
 
-Todo el contenido específico —plantillas, scripts, herramientas, configuración del agente, documentación y procedencia— está agrupado en [`Veeam-v13/`](Veeam-v13/).
+Plantillas SNMP para BMC ATEN/IPMI de servidores [X11](supermicro/x11/README.md) y [X12](supermicro/x12/README.md). Cada guía recoge requisitos, configuración del host y diagnóstico de sensores y almacenamiento.
 
-#### Plantilla principal: HTTP v13
+## Cómo empezar
 
-- [Variante recomendada, sin sesiones](Veeam-v13/templates/template_veeam_backup_replication_http_v13_sessions_disabled.yaml).
-- [Variante con sesiones habilitadas](Veeam-v13/templates/template_veeam_backup_replication_http_v13.yaml).
-- [Guía HTTP v13](Veeam-v13/README_HTTP_V13.md): instalación, macros, pruebas y detalles de implementación.
+1. Elige la plantilla del catálogo y lee su guía.
+2. Descarga el archivo YAML e impórtalo desde **Data collection → Templates → Import**.
+3. Comprueba los requisitos de versión, macros, permisos y claves de ítems.
+4. Vincula primero un host no crítico y verifica métricas, alertas y recuperación antes del despliegue general.
 
-Las dos variantes HTTP comparten nombre y UUID para que una pueda actualizar a la otra. Elige una sola: importar ambas de forma consecutiva sobrescribe la configuración anterior. La variante `sessions_disabled` es la recomendada y evita también la consulta a `/api/v1/sessions`.
+## Validación y contribuciones
 
-#### Variante alternativa: PowerShell
+El repositorio incluye validación estática de las plantillas Veeam e IIS, además de comprobaciones específicas de variantes Veeam y sintaxis PowerShell en CI. Para ejecutar la validación local:
 
-- [Plantilla PowerShell](Veeam-v13/templates/template_veeam_backup_replication_powershell.yaml).
-- [Guía PowerShell](Veeam-v13/README_POWERSHELL.md): instalación, arquitectura y pruebas.
-
-## Validación
-
-El repositorio incluye validación automática de YAML, UUID, macros, expresiones, JavaScript embebido, coherencia entre variantes y sintaxis PowerShell. Localmente puede ejecutarse con:
-
-```powershell
+```sh
 python -m pip install -r requirements-dev.txt
 python tools/validate_templates.py
 ```
 
-La validación estática no sustituye la prueba de importación y el acceptance test contra las versiones reales de Zabbix y Veeam descritos en cada guía.
+La validación estática no sustituye una prueba de importación en Zabbix ni las pruebas contra los productos monitorizados.
 
-## Origen y licencia
+Puedes abrir una incidencia o enviar un pull request. Elimina antes cualquier nombre de cliente, dirección, credencial, ruta identificativa o dato de tu infraestructura. Consulta [CONTRIBUTING.md](CONTRIBUTING.md) y [SECURITY.md](SECURITY.md).
 
-La plantilla HTTP deriva de `Veeam Backup and Replication by HTTP` de Zabbix 7.4-0. La copia exacta y sus datos de procedencia están en [`Veeam-v13/upstream/`](Veeam-v13/upstream/). El proyecto se distribuye bajo [GNU AGPL v3](LICENSE), la misma licencia de la base de Zabbix utilizada.
+## Sobre CiberStorm y licencia
 
-## Comunidad
+Somos [CiberStorm](https://www.ciberstorm.com), un MSP especializado en IT, monitorización y ciberseguridad. Publicamos herramientas desarrolladas o adaptadas para facilitar una monitorización práctica y reutilizable.
 
-Queremos que estas plantillas sean útiles más allá de nuestros propios entornos. Si detectas un problema, tienes una mejora o quieres compartir tu experiencia, puedes abrir una incidencia o proponer un cambio en el repositorio.
-
-Antes de adjuntar salidas de diagnóstico, elimina nombres de servidores, trabajos, repositorios, rutas, usuarios y cualquier otro dato de tu infraestructura. Consulta `SECURITY.md` para comunicar vulnerabilidades.
-
-Puedes conocer más sobre nuestro trabajo en IT, monitorización y ciberseguridad en [www.ciberstorm.com](https://www.ciberstorm.com).
+El repositorio se distribuye bajo [GNU AGPL v3](LICENSE). La plantilla HTTP de Veeam deriva de Zabbix 7.4-0; su procedencia y copia original están en [Veeam-v13/upstream/](Veeam-v13/upstream/).

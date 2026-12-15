@@ -303,6 +303,7 @@ def main() -> int:
         validate_session_collection_behavior(HTTP_ENABLED, parsed[HTTP_ENABLED], 1)
         validate_session_collection_behavior(HTTP_DISABLED, parsed[HTTP_DISABLED], 0)
         validate_upstream_hash()
+        validate_template_file(ROOT / "Windows-IIS-CVEs" / "templates" / "Zabbix_IIS_CVEs_2026-12_Standalone_v2.yaml", require_ciberstorm_vendor=False)
     except (OSError, ValidationError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
