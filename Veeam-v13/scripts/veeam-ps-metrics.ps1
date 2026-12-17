@@ -1,12 +1,27 @@
 param(
     [int] $RecentSessionDays = 7,
     [int] $MaxSessions = 100,
-    [switch] $CollectSessions
+    [switch] $CollectSessions,
+    [switch] $Vbr13
 )
 
 $ErrorActionPreference = "Stop"
 $WarningPreference = "SilentlyContinue"
 $ProgressPreference = "SilentlyContinue"
+
+function Get-CollectorFailure {
+    param([System.Management.Automation.ErrorRecord] $Failure)
+
+    # Do not publish exception text, paths or account names in Zabbix events.
+    $detail = $Failure.Exception.ToString()
+    switch -Regex ($detail) {
+        'certificate|certificado|TLS|SSL|trust relationship' { return 'TLS: check the server certificate and trust for the service identity.' }
+        'access denied|access is denied|unauthorized|authentication|logon|acceso denegado|permission|privilege|MFA' { return 'Access denied: check the service identity, authentication and Veeam role.' }
+        'timeout|timed out|tiempo de espera' { return 'Timeout: check the Veeam service and connection.' }
+        'noninteractive|non-interactive' { return 'Interactive prompt blocked: check TLS trust and authentication for the service identity.' }
+        default { return "Operation failed ($($Failure.Exception.GetType().Name)). Check the local Veeam logs." }
+    }
+}
 
 function New-OrderedMap {
     [ordered]@{}
@@ -174,7 +189,7 @@ function Get-VeeamBackupVersion {
     }
 }
 
-function Import-VeeamPowerShell {
+function Import-LegacyVeeamPowerShell {
     $loaded = $false
     $loadedFrom = @()
 
@@ -185,7 +200,7 @@ function Import-VeeamPowerShell {
 
             foreach ($snapin in @($snapins)) {
                 try {
-                    Add-PSSnapin -Name $snapin.Name -ErrorAction SilentlyContinue
+                    Add-PSSnapin -Name $snapin.Name -ErrorAction Stop | Out-Null
                     $loaded = $true
                     $loadedFrom += "snapin:$($snapin.Name)"
                 }
@@ -212,7 +227,7 @@ function Import-VeeamPowerShell {
             }
 
             try {
-                Import-Module -Name $module.Name -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+                Import-Module -Name $module.Path -ErrorAction Stop -WarningAction SilentlyContinue | Out-Null
                 $loaded = $true
                 $loadedFrom += "module:$($module.Name)"
             }
@@ -236,10 +251,73 @@ function Import-VeeamPowerShell {
     }
 }
 
+function Invoke-Vbr13Collection {
+    $psInfo = $script:Result.veeam.powershell
+    if (!$script:Result.powershell.is_64bit -or $PSVersionTable.PSVersion -lt [version]'7.6.3') {
+        Add-CollectorError 'runtime' 'VBR 13.2 requires PowerShell 7 x64 (7.6.3 baseline). Check the pwsh.exe UserParameter.'
+        return
+    }
+
+    try {
+        $module = Get-Module -ListAvailable -Name Veeam.Backup.PowerShell -ErrorAction Stop |
+            Sort-Object Version -Descending | Select-Object -First 1
+        $path = $module.Path
+        if (!$path -and $env:ProgramFiles) {
+            # An agent started before the console upgrade can have a stale PSModulePath.
+            $manifest = Join-Path $env:ProgramFiles 'Veeam\Backup and Replication\Console\Veeam.Backup.PowerShell\Veeam.Backup.PowerShell.psd1'
+            if (Test-Path -LiteralPath $manifest -PathType Leaf) { $path = $manifest }
+        }
+        if (!$path) {
+            Add-CollectorError 'module' 'Veeam.Backup.PowerShell missing. Check the matching VBR console and PSModulePath for the agent.'
+            return
+        }
+        Import-Module -Name $path -Scope Local -DisableNameChecking -ErrorAction Stop | Out-Null
+        $psInfo.loaded = $true
+        $psInfo.loaded_from = @('module:Veeam.Backup.PowerShell')
+        $psInfo.get_vbr_job_available = [bool](Get-CommandIfAvailable 'Get-VBRJob')
+        foreach ($cmd in 'Get-VBRJob','Connect-VBRServer','Disconnect-VBRServer') {
+            if (!(Get-CommandIfAvailable $cmd)) {
+                Add-CollectorError 'module' "Missing $cmd. Check the Veeam console version."
+                return
+            }
+        }
+    }
+    catch {
+        Add-CollectorError 'module' ("Cannot load Veeam.Backup.PowerShell. " + (Get-CollectorFailure $_))
+        return
+    }
+
+    try {
+        Connect-VBRServer -Server localhost -Timeout 10 -ErrorAction Stop | Out-Null
+        $psInfo.connected = $true
+    }
+    catch {
+        Add-CollectorError 'connect' ("Connect-VBRServer failed. " + (Get-CollectorFailure $_))
+        return
+    }
+
+    try {
+        Invoke-VeeamQueries
+    }
+    finally {
+        try { Disconnect-VBRServer -ErrorAction Stop | Out-Null }
+        catch { Add-CollectorError 'disconnect' (Get-CollectorFailure $_) }
+    }
+}
+
+function Invoke-VeeamQueries {
+    Get-VeeamLicense
+    Get-VeeamJobs
+    Get-VeeamRepositories
+    if ($CollectSessions) { Get-VeeamSessions }
+}
+
 function Get-VeeamServices {
     try {
-        $services = Get-Service -Name "Veeam*" -ErrorAction SilentlyContinue | Sort-Object Name
-        foreach ($service in @($services)) {
+        $services = @(Get-Service -Name "Veeam*" -ErrorAction Stop | Sort-Object Name)
+        $backupStatus = 'Missing'
+        foreach ($service in $services) {
+            if ($service.Name -eq 'VeeamBackupSvc') { $backupStatus = [string]$service.Status }
             $script:Result.services.data += [ordered]@{
                 name = $service.Name
                 displayName = $service.DisplayName
@@ -247,9 +325,11 @@ function Get-VeeamServices {
                 startType = [string] (Get-PropertyValue $service @("StartType") "")
             }
         }
+        $script:Result.services.backupStatus = $backupStatus
     }
     catch {
-        Add-CollectorError -Area "services" -Message $_.Exception.Message
+        $script:Result.services.Remove('data')
+        Add-CollectorError 'services' (Get-CollectorFailure $_)
     }
 }
 
@@ -268,19 +348,21 @@ function Get-NormalizedJobType {
 }
 
 function Get-JobPlatform {
-    param([string] $Type)
+    param([object] $Job, [string] $Type)
 
-    if ($Type -match "HyperV|Hv") {
-        return "HyperV"
+    foreach ($hint in @($Job.Platform, $Job.SourcePlatform, $Job.BackupPlatform,
+            $Job.JobType, $Job.TypeToString, $Type)) {
+        if ("$hint" -match 'Hyper[- ]?V|^Hv') { return 'HyperV' }
+        if ("$hint" -match 'Cloud Director|vCloud|Vcd') { return 'VMware Cloud Director' }
+        if ("$hint" -match 'VMware|VSphere|^Vi(Backup|Replica|$)') { return 'VMware' }
     }
-    if ($Type -match "Vmware|VMware|VSphere|vSphere") {
-        return "VMware"
-    }
-    if ($Type -match "Cloud|Vcd") {
-        return "VMware Cloud Director"
-    }
-
     return "Other"
+}
+
+function Get-JobId {
+    param([object]$Job)
+    $value = Get-PropertyValue $Job @('Id','Uid','Guid','JobId')
+    return [string](Get-PropertyValue $value @('Guid') $value)
 }
 
 function Get-VeeamJobs {
@@ -289,26 +371,65 @@ function Get-VeeamJobs {
     }
 
     try {
-        $jobs = @(Get-VBRJob)
-
-        foreach ($job in $jobs) {
-            $idObject = Get-PropertyValue $job @("Id", "Uid", "Guid") ""
-            $id = [string] $idObject
-            if ($idObject -and $idObject.PSObject.Properties["Guid"]) {
-                $id = [string] $idObject.Guid
+        $jobs = [ordered]@{}
+        foreach ($job in @(Get-VBRJob -ErrorAction Stop)) {
+            $id = Get-JobId $job
+            if (!$id) { $id = ([string]$job.Name -replace '[^\w.-]', '_') }
+            if (!$id) { throw 'Missing job identifier' }
+            $jobs[$id] = $job
+        }
+        # A copy job may also appear as a regular CBackupJob. Keep its ID and
+        # methods. The copy wrapper supplies the authoritative enable flag.
+        $copies = @{}
+        if ($modern) {
+            try {
+                foreach ($copy in @(Get-VBRBackupCopyJob -ErrorAction Stop)) {
+                    $id = Get-JobId $copy
+                    if (!$id) { $id = Get-JobId $copy.Job }
+                    if (!$id) { throw 'Missing Backup Copy identifier' }
+                    $copies[$id] = $copy
+                    if (!$jobs.Contains($id)) {
+                        $jobs[$id] = if ($copy.Job -and (Get-JobId $copy.Job) -eq $id) { $copy.Job } else { $copy }
+                    }
+                }
             }
-            if ([string]::IsNullOrWhiteSpace($id)) {
-                $id = ([string] (Get-PropertyValue $job @("Name") "") -replace '[^\w.-]', '_')
+            catch {
+                Add-CollectorError 'backup_copy' ("Get-VBRBackupCopyJob failed. " + (Get-CollectorFailure $_))
             }
+        }
 
-            $name = [string] (Get-PropertyValue $job @("Name") $id)
-            $type = Get-NormalizedJobType -Job $job
-            $platform = Get-JobPlatform -Type $type
-            $isEnabled = Convert-ToBoolean (Get-PropertyValue $job @("IsScheduleEnabled", "IsEnabled", "ScheduleEnabled") $true) $true
+        foreach ($id in $jobs.Keys) {
+            $job = $jobs[$id]
+            $copy = $copies[$id]
+            $name = [string] (Get-PropertyValue $job @("Name") (Get-PropertyValue $copy @("Name") $id))
+            $type = if ($copy) { 'BackupCopy' } else { Get-NormalizedJobType -Job $job }
+            $platform = Get-JobPlatform $job $type
+            if ($copy -and $platform -eq 'Other') { $platform = Get-JobPlatform $copy $type }
+            $enabled = Get-PropertyValue $job @("IsScheduleEnabled", "IsEnabled", "ScheduleEnabled") $true
+            if ($copy) {
+                $enabled = Get-PropertyValue $copy @('IsEnabled','Enabled','IsScheduleEnabled') (Get-PropertyValue $job @('IsEnabled') $enabled)
+            }
+            $isEnabled = Convert-ToBoolean $enabled $true
             $isRunning = Convert-ToBoolean (Get-PropertyValue $job @("IsRunning") $false) $false
 
             $lastSession = Invoke-ObjectMethod $job @("FindLastSession", "GetLastSession") $null
-            $lastResult = Invoke-ObjectMethod $job @("GetLastResult") $null
+            $sessionFailed = $false
+            $lastResult = Get-PropertyValue $job @("LastResult") (Get-PropertyValue $copy @('LastResult'))
+            if ($null -eq $lastResult) {
+                $lastResult = Invoke-ObjectMethod $job @("GetLastResult") $null
+            }
+            # Only request one session if neither the job nor the legacy methods
+            # supplied a result. VBR excludes VM copy and file copy from -Job.
+            if ($modern -and $null -eq $lastResult -and !$lastSession -and
+                $type -notmatch '^(FileCopy|VmCopy|Copy)$' -and (Get-CommandIfAvailable 'Get-VBRSession')) {
+                try { $lastSession = Get-VBRSession -Job $job -Last -ErrorAction Stop }
+                catch {
+                    $sessionFailed = $true
+                    if ('job_session' -notin $script:Result.errors.area) {
+                        Add-CollectorError 'job_session' ("Last session unavailable for one or more jobs. " + (Get-CollectorFailure $_))
+                    }
+                }
+            }
             if ($null -eq $lastResult -and $lastSession) {
                 $lastResult = Get-PropertyValue $lastSession @("Result", "ResultName") "Unknown"
             }
@@ -316,7 +437,10 @@ function Get-VeeamJobs {
                 $lastResult = "Unknown"
             }
 
-            $lastState = Invoke-ObjectMethod $job @("GetLastState") $null
+            $lastState = Get-PropertyValue $job @("LastState") (Get-PropertyValue $copy @('LastState'))
+            if ($null -eq $lastState) {
+                $lastState = Invoke-ObjectMethod $job @("GetLastState") $null
+            }
             if ($null -eq $lastState -and $lastSession) {
                 $lastState = Get-PropertyValue $lastSession @("State", "StateName") "Unknown"
             }
@@ -331,7 +455,7 @@ function Get-VeeamJobs {
                 $lastEnd = Get-PropertyValue $lastSession @("EndTime", "EndTimeUTC", "StopTime", "StopTimeUtc") $null
             }
 
-            $script:Result.jobs.data += [ordered]@{
+            $row = [ordered]@{
                 id = $id
                 name = $name
                 type = [string] $type
@@ -344,10 +468,14 @@ function Get-VeeamJobs {
                 lastEndTime = Convert-ToIsoUtc $lastEnd
                 description = [string] (Get-PropertyValue $job @("Description") "")
             }
+            if ($sessionFailed) {
+                foreach ($key in 'lastResult','lastState','lastStartTime','lastEndTime') { $row.Remove($key) }
+            }
+            $script:Result.jobs.data += $row
         }
     }
     catch {
-        Add-CollectorError -Area "jobs" -Message $_.Exception.Message
+        Add-CollectorError 'jobs' (Get-CollectorFailure $_)
     }
 }
 
@@ -359,19 +487,19 @@ function Get-RepositorySpaceValue {
 
     $value = Get-PropertyValue $Repository $Names $null
     if ($null -ne $value) {
-        return Convert-ToInt64OrNull $value
+        return Convert-ToInt64OrNull (Get-PropertyValue $value @('InBytes') $value)
     }
 
     $info = Get-PropertyValue $Repository @("Info") $null
     $value = Get-PropertyValue $info $Names $null
     if ($null -ne $value) {
-        return Convert-ToInt64OrNull $value
+        return Convert-ToInt64OrNull (Get-PropertyValue $value @('InBytes') $value)
     }
 
     $container = Invoke-ObjectMethod $Repository @("GetContainer") $null
     $value = Get-PropertyValue $container $Names $null
     if ($null -ne $value) {
-        return Convert-ToInt64OrNull $value
+        return Convert-ToInt64OrNull (Get-PropertyValue $value @('InBytes') $value)
     }
 
     return $null
@@ -405,9 +533,12 @@ function Get-VeeamRepositories {
             $used = $null
             $freePercent = $null
 
-            if ($null -ne $total -and $null -ne $free -and $total -gt 0) {
+            if ($null -ne $total -and $null -ne $free -and $total -gt 0 -and $free -ge 0 -and $free -le $total) {
                 $used = $total - $free
                 $freePercent = [math]::Round(($free / $total) * 100, 2)
+            }
+            elseif ($null -ne $free -and ($free -lt 0 -or ($null -ne $total -and $free -gt $total))) {
+                $free = $null
             }
 
             $script:Result.repositories.data += [ordered]@{
@@ -425,7 +556,7 @@ function Get-VeeamRepositories {
         }
     }
     catch {
-        Add-CollectorError -Area "repositories" -Message $_.Exception.Message
+        Add-CollectorError 'repositories' (Get-CollectorFailure $_)
     }
 }
 
@@ -440,6 +571,7 @@ function Get-VeeamLicense {
 
     try {
         $license = Get-VBRInstalledLicense
+        if ($null -eq $license) { throw 'No license object' }
         $expiration = Get-PropertyValue $license @("ExpirationDate", "ExpirationTime", "Expiration") $null
         $supportExpiration = Get-PropertyValue $license @("SupportExpirationDate", "SupportExpirationTime", "SupportExpiration") $null
 
@@ -478,7 +610,7 @@ function Get-VeeamLicense {
     catch {
         $script:Result.license.status = "Error"
         $script:Result.license.daysRemaining = 99999
-        Add-CollectorError -Area "license" -Message $_.Exception.Message
+        Add-CollectorError 'license' (Get-CollectorFailure $_)
     }
 }
 
@@ -487,7 +619,7 @@ function Get-VeeamSessions {
     if (Get-CommandIfAvailable "Get-VBRBackupSession") {
         $sessionCommandName = "Get-VBRBackupSession"
     }
-    elseif (Get-CommandIfAvailable "Get-VBRSession") {
+    elseif (!$modern -and (Get-CommandIfAvailable "Get-VBRSession")) {
         $sessionCommandName = "Get-VBRSession"
     }
 
@@ -530,7 +662,7 @@ function Get-VeeamSessions {
         }
     }
     catch {
-        Add-CollectorError -Area "sessions" -Message $_.Exception.Message
+        Add-CollectorError 'sessions' (Get-CollectorFailure $_)
     }
 }
 
@@ -553,13 +685,44 @@ function Update-Summary {
         veeam_services_running = @($services | Where-Object { $_.status -eq "Running" }).Count
     }
 
+    # An absent JSON path is discarded by Zabbix. A real, successful empty
+    # inventory still returns [] and a zero total.
+    $failed = @($script:Result.errors | ForEach-Object { $_.area })
+    if ('services' -in $failed) {
+        $script:Result.summary.Remove('veeam_services_total')
+        $script:Result.summary.Remove('veeam_services_running')
+    }
+    if ('backup_copy' -in $failed) {
+        # Keep valid individual results, but never discover a partial inventory.
+        $script:Result.jobs.partial = $true
+        foreach ($key in @($script:Result.summary.Keys)) {
+            if ($key -like 'jobs_*') { $script:Result.summary.Remove($key) }
+        }
+    }
+    if ('job_session' -in $failed) {
+        $script:Result.summary.Remove('jobs_failed')
+        $script:Result.summary.Remove('jobs_warning')
+    }
+    $unavailable = !$script:Result.veeam.powershell.get_vbr_job_available -or
+        ($modern -and !$script:Result.veeam.powershell.connected)
+    foreach ($area in 'jobs','repositories','sessions') {
+        if ($unavailable -or $area -in $failed) {
+            $script:Result[$area].Remove('data')
+            foreach ($key in @($script:Result.summary.Keys)) {
+                if ($key -like "$($area)_*") { $script:Result.summary.Remove($key) }
+            }
+        }
+    }
+    if ($unavailable -or $script:Result.license.status -eq 'Error') {
+        $script:Result.license = [ordered]@{ status = 'Unavailable' }
+    }
     $script:Result.error = (@($script:Result.errors) | ForEach-Object { "[{0}] {1}" -f $_.area, $_.message }) -join "; "
 }
 
 $script:Result = [ordered]@{
     timestamp_utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     hostname = $env:COMPUTERNAME
-    script_version = "0.1.0"
+    script_version = "0.3.0"
     powershell = [ordered]@{
         version = $PSVersionTable.PSVersion.ToString()
         edition = [string] $PSVersionTable.PSEdition
@@ -585,14 +748,32 @@ $script:Result = [ordered]@{
 }
 
 $script:Result.veeam.version = Get-VeeamBackupVersion
-$script:Result.veeam.powershell = Import-VeeamPowerShell
-
+$modern = $Vbr13 -or $PSVersionTable.PSVersion.Major -ge 7 -or $script:Result.veeam.version.version -match '^13\.'
 Get-VeeamServices
-Get-VeeamLicense
-Get-VeeamJobs
-Get-VeeamRepositories
-if ($CollectSessions) {
-    Get-VeeamSessions
+$script:Result.veeam.powershell = [ordered]@{
+    loaded = $false
+    loaded_from = @()
+    get_vbr_job_available = $false
+    connected = $false
+}
+try {
+    if ($modern -and $script:Result.services.backupStatus -in 'Stopped','Missing','Paused') {
+        # A connection timeout must not mask a stopped local backup service.
+        $script:Result.veeam.powershell.Remove('get_vbr_job_available')
+    }
+    elseif ($modern) {
+        Invoke-Vbr13Collection 6>$null | Out-Null
+    }
+    else {
+        $script:Result.veeam.powershell = Import-LegacyVeeamPowerShell 6>$null
+        if ($script:Result.veeam.powershell.get_vbr_job_available) {
+            Invoke-VeeamQueries 6>$null | Out-Null
+        }
+    }
+}
+catch {
+    Add-CollectorError 'collector' (Get-CollectorFailure $_)
+    $script:Result.veeam.powershell.get_vbr_job_available = $false
 }
 Update-Summary
 
