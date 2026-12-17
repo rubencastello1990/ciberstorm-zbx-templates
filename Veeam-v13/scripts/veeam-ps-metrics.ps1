@@ -2,7 +2,8 @@ param(
     [int] $RecentSessionDays = 7,
     [int] $MaxSessions = 100,
     [switch] $CollectSessions,
-    [switch] $Vbr13
+    [switch] $Vbr13,
+    [switch] $Inventory
 )
 
 $ErrorActionPreference = "Stop"
@@ -297,7 +298,8 @@ function Invoke-Vbr13Collection {
     }
 
     try {
-        Invoke-VeeamQueries
+        if ($Inventory) { Get-VeeamVmInventory }
+        else { Invoke-VeeamQueries }
     }
     finally {
         try { Disconnect-VBRServer -ErrorAction Stop | Out-Null }
@@ -310,6 +312,172 @@ function Invoke-VeeamQueries {
     Get-VeeamJobs
     Get-VeeamRepositories
     if ($CollectSessions) { Get-VeeamSessions }
+}
+
+# The inventory runs in its own agent process. Never enumerate restore points
+# from the five-minute job poll. No client names are used as Zabbix keys.
+function Get-VmInventoryId {
+    param($Vm, $Platform)
+    $source = [string]$Vm.Id
+    if ($Vm.ConnHostId -and $Vm.Reference) { $source = "$($Vm.ConnHostId)_$($Vm.Reference)" }
+    if (!$source) { throw 'VM identifier unavailable' }
+    $bytes = [Text.Encoding]::UTF8.GetBytes("$Platform|$source".ToLowerInvariant())
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+
+function Get-VmTaskWarning {
+    param($Point, $Tasks)
+    $objectId = [string]$Point.ObjectId
+    $exact = @()
+    $byName = @()
+    foreach ($task in $Tasks) {
+        $taskId = [string](Get-PropertyValue $task @('ObjectId') $task.Info.ObjectId)
+        if ($objectId -and $taskId) {
+            if ($objectId -eq $taskId) { $exact += $task }
+        }
+        elseif ($task.Name -eq $Point.Name) { $byName += $task }
+    }
+    if (!$exact.Count) { $exact = $byName }
+    if ($exact.Count -ne 1) { return $null }
+    $status = [string](Get-PropertyValue $exact[0] @('Status','Result'))
+    if ($status -in 'Warning','Success','Failed') { return ($status -eq 'Warning') }
+    return $null
+}
+
+function Get-VeeamVmInventory {
+    $stage = 'inventory'
+    try {
+        $servers = @(Get-VBRServer -ErrorAction Stop)
+        $machines = @{}
+        $names = @{}
+        $objectIds = @{}
+        $inventoryObjects = @{}
+        $references = @{}
+        $states = @{}
+        foreach ($platform in 'VMware','HyperV') {
+            if ($platform -eq 'VMware') {
+                if (!($servers | Where-Object { $_.Type -in 'VC','ESXi','VCenter','ESX' })) { continue }
+                $entities = @(Find-VBRViEntity -VMsAndTemplates -ErrorAction Stop)
+            }
+            else {
+                if (!($servers | Where-Object { $_.Type -in 'HvServer','HvCluster','Scvmm','HyperV' })) { continue }
+                $entities = @(Find-VBRHvEntity -HostsAndVMs -ErrorAction Stop)
+            }
+            if (!$entities.Count) { throw 'Empty infrastructure response' }
+            foreach ($vm in $entities) {
+                if ($vm.Type -notin 'Vm','VirtualMachine' -or (Convert-ToBoolean $vm.IsTemplate)) { continue }
+                $id = Get-VmInventoryId $vm $platform
+                $name = [string]$vm.Name
+                if (!$name) { throw 'Missing VM name' }
+                if ($machines.ContainsKey($id)) {
+                    if ($machines[$id].name -ne $name -or $states[$id] -ne $vm.PowerState) { throw 'Inconsistent inventory' }
+                    continue
+                }
+                $machines[$id] = [ordered]@{ id=$id; name=$name; platform=$platform; last=$null; warning=$null; known=$true }
+                $states[$id] = [string]$vm.PowerState
+                if (!$names.ContainsKey($name)) { $names[$name] = @() }
+                $names[$name] += $id
+                if ($vm.ObjectId -and [string]$vm.ObjectId -ne [string][guid]::Empty) {
+                    if ($objectIds.ContainsKey([string]$vm.ObjectId)) { throw 'Duplicate VM object ID' }
+                    $objectIds[[string]$vm.ObjectId] = $id
+                    $inventoryObjects[$id] = [string]$vm.ObjectId
+                }
+                if ($vm.Reference -and $vm.ConnHostId) {
+                    $references["$platform|$($vm.ConnHostId)|$($vm.Reference)"] = $id
+                }
+            }
+        }
+        if (!$machines.Count) { throw 'No identifiable VMs' }
+
+        $stage = 'restore_points'
+        $backups = @(Get-VBRBackup -ErrorAction Stop | Where-Object {
+            $_.JobType -notmatch 'Replica|CDP|Snapshot|Endpoint|Agent|NASBackup|FileBackup|Tape' -and !(Convert-ToBoolean $_.IsReplica)
+        })
+        $latest = @{}
+        $sources = @{}
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if ($backups.Count) {
+            $points = @(Get-VBRRestorePoint -Backup $backups -ErrorAction Stop)
+            if (!$points.Count) { throw 'Empty restore point response' }
+            foreach ($point in $points) {
+                if ($point.Type -match 'Replica|Snapshot|CDP' -or (Convert-ToBoolean $point.IsCorrupted) -or
+                    (Convert-ToBoolean $point.IsIncomplete) -or !(Convert-ToBoolean $point.IsConsistent $true)) { continue }
+                $name = [string](Get-PropertyValue $point @('Name','VmName'))
+                $objectId = [string]$point.ObjectId
+                $ref = Get-PropertyValue $point @('ObjectRef','VmRef','Reference')
+                $hint = Get-JobPlatform $point ''
+                $id = $objectIds[$objectId]
+                if (!$id -and $ref -and $point.ConnHostId -and $hint -in 'VMware','HyperV') {
+                    $id = $references["$hint|$($point.ConnHostId)|$ref"]
+                    if (!$id) { continue }
+                }
+                if (!$id) {
+                    if (!$name) { throw 'Unidentified restore point' }
+                    if (!$names.ContainsKey($name)) { continue }
+                    $candidates = $names[$name]
+                    if ($hint -in 'VMware','HyperV') {
+                        $candidates = @($candidates | Where-Object { $machines[$_].platform -eq $hint })
+                    }
+                    if ($candidates.Count -ne 1) {
+                        foreach ($candidate in $candidates) { $machines[$candidate].known = $false }
+                        continue
+                    }
+                    $id = $candidates[0]
+                    if ($objectId -and $inventoryObjects[$id] -and $inventoryObjects[$id] -ne $objectId) {
+                        $machines[$id].known = $false
+                    }
+                }
+                if ($objectId -and $sources[$id] -and $sources[$id] -ne $objectId) { $machines[$id].known = $false }
+                if ($objectId) { $sources[$id] = $objectId }
+                if ($states[$id] -notin 'PoweredOn','Running','On') { continue }
+                $time = Get-PropertyValue $point @('CreationTimeUtc','CreationTime')
+                if (!$time) { $machines[$id].known = $false; continue }
+                $at = [datetime]$time
+                if ($point.CreationTimeUtc) { $at = [datetime]::SpecifyKind($at,[DateTimeKind]::Utc) }
+                $unix = ([DateTimeOffset]$at).ToUnixTimeSeconds()
+                if ($unix -le 0 -or $unix -gt $now + 300) { $machines[$id].known = $false; continue }
+                if ($unix -gt $machines[$id].last) {
+                    $machines[$id].last = $unix
+                    $latest[$id] = $point
+                }
+            }
+        }
+
+        # A session warning may belong to another VM. Read each distinct
+        # producing session only once and match the actual task.
+        $stage = 'tasks'
+        $runs = @{}
+        $rows = foreach ($id in $machines.Keys) {
+            if ($states[$id] -in 'PoweredOff','Off','Suspended','Saved','Paused') { continue }
+            $vm = $machines[$id]
+            if ($states[$id] -notin 'PoweredOn','On','Running') { $vm.known = $false; $vm.powerUnknown = $true }
+            $run = [string]$latest[$id].JobRunId
+            if ($vm.known -and $run -and $run -ne [string][guid]::Empty) {
+                if (!$runs.ContainsKey($run)) { $runs[$run] = @() }
+                $runs[$run] += $id
+            }
+            $vm
+        }
+        if ($runs.Count) {
+            try {
+                $sessions = @(Get-VBRBackupSession -Id @($runs.Keys) -ErrorAction Stop)
+                foreach ($session in $sessions) {
+                    $run = [string]$session.Id
+                    if (!$runs.ContainsKey($run)) { continue }
+                    try { $tasks = @(Get-VBRTaskSession -Session $session -ErrorAction Stop) }
+                    catch { continue }
+                    foreach ($id in $runs[$run]) {
+                        if ($id) { $machines[$id].warning = Get-VmTaskWarning $latest[$id] $tasks }
+                    }
+                }
+            }
+            catch { Add-CollectorError 'tasks' (Get-CollectorFailure $_) }
+        }
+        $script:Result.inventory = [ordered]@{ sampled=$now; data=@($rows) }
+    }
+    catch {
+        Add-CollectorError $stage (Get-CollectorFailure $_)
+    }
 }
 
 function Get-VeeamServices {
@@ -722,7 +890,7 @@ function Update-Summary {
 $script:Result = [ordered]@{
     timestamp_utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     hostname = $env:COMPUTERNAME
-    script_version = "0.3.0"
+    script_version = "0.4.0"
     powershell = [ordered]@{
         version = $PSVersionTable.PSVersion.ToString()
         edition = [string] $PSVersionTable.PSEdition
@@ -748,7 +916,7 @@ $script:Result = [ordered]@{
 }
 
 $script:Result.veeam.version = Get-VeeamBackupVersion
-$modern = $Vbr13 -or $PSVersionTable.PSVersion.Major -ge 7 -or $script:Result.veeam.version.version -match '^13\.'
+$modern = $Inventory -or $Vbr13 -or $PSVersionTable.PSVersion.Major -ge 7 -or $script:Result.veeam.version.version -match '^13\.'
 Get-VeeamServices
 $script:Result.veeam.powershell = [ordered]@{
     loaded = $false
@@ -777,4 +945,11 @@ catch {
 }
 Update-Summary
 
-$script:Result | ConvertTo-Json -Depth 10 -Compress
+if ($Inventory) {
+    if (!$script:Result.inventory -and !$script:Result.error) { $script:Result.error = 'Veeam Backup Service unavailable' }
+    [ordered]@{ script_version=$script:Result.script_version; inventory=$script:Result.inventory; error=$script:Result.error } |
+        ConvertTo-Json -Depth 8 -Compress
+}
+else {
+    $script:Result | ConvertTo-Json -Depth 10 -Compress
+}

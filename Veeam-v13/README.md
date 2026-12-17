@@ -6,18 +6,18 @@ Plantillas comunitarias de CiberStorm para monitorizar Veeam Backup & Replicatio
 
 - **Recomendada:** [HTTP v13 sin sesiones](templates/template_veeam_backup_replication_http_v13_sessions_disabled.yaml). Reduce carga y ruido evitando la consulta a `/api/v1/sessions`.
 - **HTTP con sesiones:** [HTTP v13 completa](templates/template_veeam_backup_replication_http_v13.yaml). Úsala si necesitas descubrir y monitorizar sesiones recientes.
-- **PowerShell 0.3.0 para VBR 13.2 en Windows.** [Descarga el ZIP](https://github.com/rubencastello1990/ciberstorm-zbx-templates/raw/refs/heads/main/Veeam-v13/downloads/CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.3.0.zip) con la [plantilla](templates/template_veeam_backup_replication_powershell.yaml), el [script](scripts/veeam-ps-metrics.ps1) y el [UserParameter](zabbix_agentd.d/veeam-powershell.conf).
+- **PowerShell 0.4.0 para VBR 13.2 en Windows.** [Descarga el ZIP](https://github.com/rubencastello1990/ciberstorm-zbx-templates/raw/refs/heads/main/Veeam-v13/downloads/CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.4.0.zip) con la [plantilla](templates/template_veeam_backup_replication_powershell.yaml), el [script](scripts/veeam-ps-metrics.ps1) y las [dos claves del agente](zabbix_agentd.d/veeam-powershell.conf).
 
 Las dos variantes HTTP comparten nombre y UUID. Importa solamente una; importar la segunda actualiza y sustituye la configuración de la primera.
 
-## Migración a PowerShell 0.3.0
+## Migración a PowerShell 0.4.0
 
-El panel **Veeam · Copias y servicios** reúne los resultados de los trabajos y Backup Copy, las incidencias, los servicios críticos y el espacio libre. El colector mejora la identificación de VMware e Hyper-V y avisa cuando un repositorio deja de indicar su capacidad.
+La nueva página **Protección de máquinas virtuales** cubre VMware e Hyper-V. Cada seis horas busca VM encendidas sin copia, con una copia de más de 90 días o con un Warning en su última copia. Los tres avisos son informativos, admiten cierre manual y se pueden excluir máquinas concretas. El panel original y el sondeo de cinco minutos se mantienen.
 
-1. Exporta la plantilla actual y guarda los ficheros del agente. Verifica con un piloto los [requisitos de la consola, PowerShell y la cuenta de servicio](README_POWERSHELL.md).
-2. Importa el YAML de PowerShell con **Actualizar existentes** y **Crear nuevos**, incluidos los dashboards. Mantén **Eliminar ausentes** desmarcado y conserva los vínculos. Revisa los cambios antes de confirmar porque afectan a todos los hosts de la plantilla.
-3. **Desde 0.1.0**, sustituye el script y el `UserParameter` para usar PowerShell 7 x64 y reinicia el agente. **Desde 0.2.0**, si ya usas `pwsh.exe` con `-Vbr13`, basta con sustituir el script en el servidor.
-4. Comprueba dos sondeos con `veeam.ps.connection` a 1 y `veeam.ps.errors` vacío. Contrasta los resultados y el histórico con la [prueba de aceptación](README_POWERSHELL.md#prueba-de-aceptación).
+1. Exporta la plantilla y guarda los ficheros del agente. Verifica con un piloto los [requisitos y las exclusiones](README_POWERSHELL.md).
+2. Sustituye el script. Desde 0.2.0 y 0.3.0 conserva la clave de métricas de PowerShell 7 y añade `veeam.ps.inventory` del fichero de configuración. Desde 0.1.0 sustituye la definición de PowerShell 5.1 por ambas claves. Reinicia el agente.
+3. Importa el YAML de PowerShell con **Actualizar existentes** y **Crear nuevos**, incluidos los dashboards. Deja **Eliminar ausentes** desmarcado y conserva los vínculos. Comprueba los cambios antes de confirmar porque afectan a todos los hosts vinculados.
+4. Ejecuta el inventario dos veces, la segunda tras el descubrimiento. Comprueba `veeam.ps.inventory.status` y las dos páginas de **Veeam · Copias y servicios**. Sigue la [prueba de aceptación](README_POWERSHELL.md#prueba-de-aceptación).
 
 ## Documentación
 
