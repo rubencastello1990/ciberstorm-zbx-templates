@@ -115,4 +115,31 @@ foreach ($case in 'pointsError','inventoryError','denied','stopped') {
 }
 $r = Read-VmInventory noSessions
 Assert-True ($r.error -and $null -eq ($r.inventory.data | Where-Object name -eq 'warn').warning) 'Unavailable tasks treated as successful'
-Write-Output 'OK: VBR 13.2 PowerShell collector and VM inventory scenarios (simulated)'
+function Read-Pinned([string]$Scenario,[switch]$Inventory) {
+    $global:MockVbrScenario=$Scenario
+    $global:MockVbrCalls=@()
+    $lines=@(& $collector -Vbr13 -TrustSha256 ('A'*64) -Inventory:$Inventory)
+    Assert-True ($lines.Count -eq 1 -and $lines[0] -notmatch 'PRIVATE-DETAIL|A{64}') 'Sensitive fields in JSON'
+    $lines[0] | ConvertFrom-Json
+}
+$r=Read-Pinned normal
+Assert-True ($r.veeam.powershell.tls_mode -eq 'pinned' -and ($global:MockVbrCalls -join ',') -eq 'verify,connect,security,license,jobs,copies,repositories,disconnect') 'Unnecessary TLS retry'
+foreach ($inv in $true,$false) {
+    $r=Read-Pinned autoTls -Inventory:$inv
+    Assert-True (!$r.error -and ($global:MockVbrCalls -join ',') -match '^verify,connect,verify,retry,security,(servers|license),.*disconnect$') 'Missing verified TLS retry'
+    if (!$inv) { Assert-True ($r.veeam.powershell.connected -and $r.veeam.powershell.tls_mode -eq 'pinned-retry') 'False connection result' }
+    else { Assert-True ($null -ne $r.inventory.data) 'Inventory not collected' }
+}
+$expect=@{
+    mismatch='verify'; changed='verify,connect,verify'; denied='verify,connect'; deniedTls='verify,connect'
+    timeout='verify,connect'; retryError='verify,connect,verify,retry'
+    securityError='verify,connect,security,disconnect'; postMismatch='verify,connect,verify,retry,security,disconnect'
+}
+foreach ($case in $expect.Keys) {
+    $r=Read-Pinned $case
+    Assert-True (($global:MockVbrCalls -join ',') -eq $expect[$case]) "Unexpected calls in $case"
+    Assert-True ($r.error -and !$r.veeam.powershell.connected -and $null -eq $r.jobs.data -and $null -eq $r.summary.jobs_total) "Unsafe metrics in $case"
+    $r=Read-Pinned $case -Inventory
+    Assert-True ($r.error -and $null -eq $r.inventory -and ($global:MockVbrCalls -join ',') -eq $expect[$case]) "Unsafe inventory in $case"
+}
+Write-Output 'OK: VBR 13.2 metrics, inventory and certificate validation (simulated)'

@@ -1,7 +1,28 @@
+function Test-VbrLoopbackCertificate {
+    param([string]$Expected)
+    $global:MockVbrCalls += 'verify'
+    if ($Expected -ne ('A'*64)) { return $false }
+    if ($global:MockVbrScenario -eq 'changed' -and 'connect' -in $global:MockVbrCalls) { return $false }
+    return ($global:MockVbrScenario -ne 'mismatch')
+}
+function Get-VBRSecurityOptions {
+    [CmdletBinding()]param()
+    $global:MockVbrCalls += 'security'
+    if ($global:MockVbrScenario -eq 'securityError') { throw 'Access denied PRIVATE-DETAIL' }
+    $hash = if ($global:MockVbrScenario -eq 'postMismatch') { 'B'*64 } else { 'A'*64 }
+    @{Certificate=@{ThumbprintSha256=$hash}}
+}
 function Connect-VBRServer {
-    [CmdletBinding()]param([string]$Server, [int]$Timeout)
+    [CmdletBinding()]param([string]$Server, [int]$Timeout,[switch]$ForceAcceptTlsCertificate)
+    if ($ForceAcceptTlsCertificate) {
+        $global:MockVbrCalls += 'retry'
+        if ($Server -ne '127.0.0.1' -or $global:MockVbrScenario -eq 'retryError') { throw 'Certificate failed PRIVATE-DETAIL' }
+        return
+    }
     $global:MockVbrCalls += 'connect'
-    if ($Server -ne 'localhost' -or $Timeout -notin 1..15) { throw 'Unexpected target or timeout' }
+    if ($Server -notin 'localhost','127.0.0.1' -or $Timeout -notin 1..15) { throw 'Unexpected target or timeout' }
+    if ($global:MockVbrScenario -in 'changed','retryError','postMismatch','autoTls') { throw 'The remote certificate was rejected PRIVATE-DETAIL' }
+    if ($global:MockVbrScenario -eq 'deniedTls') { throw 'TLS: Access denied PRIVATE-DETAIL' }
     switch ($global:MockVbrScenario) {
         'tls' { throw 'TLS certificate PRIVATE-DETAIL' }
         'denied' { throw 'Access denied PRIVATE-DETAIL' }
