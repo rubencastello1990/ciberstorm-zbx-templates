@@ -9,7 +9,7 @@ Plantillas y herramientas de monitorización desarrolladas a partir de necesidad
 | Área | Plantilla | Documentación |
 | --- | --- | --- |
 | Seguridad Windows | IIS — NemesIIS e IIS2Bleed | [Guía / EN & ES](Windows-IIS-CVEs/README.md) · [YAML](Windows-IIS-CVEs/templates/Zabbix_IIS_CVEs_2026-12_Standalone_v2.yaml) |
-| Backup | Veeam Backup & Replication 13 — HTTP y PowerShell 0.4.0 | [Guía y descargas](Veeam-v13/README.md) |
+| Backup | Veeam Backup & Replication 13 — HTTP y PowerShell 0.4.1 | [Guía y descargas](Veeam-v13/README.md) |
 | Hardware | Supermicro X11 — ATEN/IPMI SNMP | [Guía](supermicro/x11/README.md) · [YAML](supermicro/x11/template_supermicro_x11_aten_ipmi_snmp.yaml) |
 | Hardware | Supermicro X12 — ATEN/IPMI SNMP | [Guía](supermicro/x12/README.md) · [YAML](supermicro/x12/template_supermicro_x12_aten_ipmi_snmp.yaml) |
 
@@ -23,21 +23,25 @@ Se trata de una ayuda de monitorización del parcheado, no de un escáner comple
 
 ## Backup — Veeam Backup & Replication 13
 
-La variante HTTP negocia la revisión REST para Veeam 13.0 y 13.1. La variante PowerShell 0.4.0 usa el agente local de Zabbix para consultar Veeam 13.2 en Windows.
+La variante HTTP negocia la revisión REST para Veeam 13.0 y 13.1. La variante PowerShell 0.4.1 usa el agente local de Zabbix para consultar Veeam 13.2 en Windows.
 
 | Variante | Descarga | Guía |
 | --- | --- | --- |
 | HTTP v13, sin sesiones (recomendada) | [YAML](Veeam-v13/templates/template_veeam_backup_replication_http_v13_sessions_disabled.yaml) | [Guía HTTP](Veeam-v13/README_HTTP_V13.md) |
 | HTTP v13, con sesiones | [YAML](Veeam-v13/templates/template_veeam_backup_replication_http_v13.yaml) | [Guía HTTP](Veeam-v13/README_HTTP_V13.md) |
-| PowerShell 0.4.0 para VBR 13.2 | [ZIP completo](https://github.com/rubencastello1990/ciberstorm-zbx-templates/raw/refs/heads/main/Veeam-v13/downloads/CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.4.0.zip) · [YAML](Veeam-v13/templates/template_veeam_backup_replication_powershell.yaml) | [Guía PowerShell](Veeam-v13/README_POWERSHELL.md) |
+| PowerShell 0.4.1 para VBR 13.2 | [ZIP completo](https://github.com/rubencastello1990/ciberstorm-zbx-templates/raw/refs/heads/main/Veeam-v13/downloads/CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.4.1.zip) · [YAML](Veeam-v13/templates/template_veeam_backup_replication_powershell.yaml) | [Guía PowerShell](Veeam-v13/README_POWERSHELL.md) |
 
 Las dos variantes HTTP comparten nombre y UUID: elige una sola, ya que importar la otra sobrescribe la configuración. La variante sin sesiones evita la consulta a /api/v1/sessions. Todo el material de Veeam, incluidos scripts y procedencia, está en [Veeam-v13/](Veeam-v13/).
 
-### Veeam PowerShell 0.4.0 para Zabbix 7.4
+### Veeam PowerShell 0.4.1 para Zabbix 7.4
 
-[Descargar ZIP 0.4.0](https://github.com/rubencastello1990/ciberstorm-zbx-templates/raw/refs/heads/main/Veeam-v13/downloads/CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.4.0.zip) · [Guía de instalación, exclusiones y diagnóstico](Veeam-v13/README_POWERSHELL.md)
+[Descargar ZIP 0.4.1](https://github.com/rubencastello1990/ciberstorm-zbx-templates/raw/refs/heads/main/Veeam-v13/downloads/CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.4.1.zip) · [Guía de instalación, exclusiones y diagnóstico](Veeam-v13/README_POWERSHELL.md)
 
-El panel **Veeam · Copias y servicios** incorpora la página **Protección de máquinas virtuales**. Cada seis horas el agente consulta el inventario de VMware e Hyper-V y los puntos de restauración visibles en Veeam 13.2. Incluye las máquinas encendidas que nunca se han añadido a un trabajo. Los trabajos, Backup Copy, repositorios y servicios mantienen su sondeo de cinco minutos.
+El [instalador de Windows](Veeam-v13/Install-VeeamZabbix.ps1) detecta Agent y Agent 2, sus rutas personalizadas y las directivas `Include`. Incluye diagnóstico sin cambios, copia de seguridad, validación y recuperación ante fallos. Si hay varias instancias, selecciona una con `-ServiceName`. Consulta la [guía de instalación y confianza TLS](Veeam-v13/README_POWERSHELL.md). La instalación manual sigue disponible.
+
+SHA-256 del ZIP 0.4.1 `a41ae494d2625ab03b9c4b3f4ab01485402ec243aebe13b72251d64e603c5f86`
+
+El panel **Veeam · Copias y servicios** incluye la página **Protección de máquinas virtuales**. Cada seis horas el agente consulta el inventario de VMware e Hyper-V y los puntos de restauración visibles en Veeam 13.2. Incluye las máquinas encendidas que nunca se han añadido a un trabajo. Los trabajos, Backup Copy, repositorios y servicios mantienen su sondeo de cinco minutos.
 
 | Aviso por VM | Cuándo se genera |
 | --- | --- |
@@ -50,9 +54,9 @@ Los tres avisos admiten reconocimiento y cierre manual. El panel mantiene visibl
 #### Actualizar desde la plantilla PowerShell anterior
 
 1. **Prepara un piloto.** Exporta la plantilla y guarda el script y la configuración actuales. Verifica los [requisitos de consola, PowerShell 7 x64 y permisos](Veeam-v13/README_POWERSHELL.md). Comprueba que la cuenta del servicio ve el inventario y los backups que quieres controlar.
-2. **Actualiza cada servidor Veeam 13.2.** Sustituye el [script](Veeam-v13/scripts/veeam-ps-metrics.ps1) y revisa la [configuración del agente](Veeam-v13/zabbix_agentd.d/veeam-powershell.conf). Desde **0.2.0 o 0.3.0** conserva `veeam.ps.metrics` si ya usa `pwsh.exe -Vbr13` y añade `veeam.ps.inventory`. Desde **0.1.0** sustituye la definición de Windows PowerShell 5.1 por las dos claves del paquete. Adapta las rutas, evita duplicados, comprueba el tiempo de espera de 30 segundos y reinicia el agente.
+2. **Actualiza cada servidor Veeam 13.2.** Descarga el ZIP, comprueba su SHA-256 y extrae el contenido. Revisa las rutas con `.\Install-VeeamZabbix.ps1 -CheckOnly` y ejecuta `.\Install-VeeamZabbix.ps1` como administrador. Desde 0.1.0 hasta 0.4.0 detecta y actualiza las dos claves. Si el servicio necesita confianza TLS inicial, sigue la guía antes de utilizar `-TrustSha256`.
 3. **Actualiza Zabbix.** Importa el [YAML](Veeam-v13/templates/template_veeam_backup_replication_powershell.yaml) en **Recopilación de datos → Plantillas**. Activa **Actualizar existentes** y **Crear nuevos**, incluidos los dashboards. Mantén **Eliminar ausentes** desmarcado. Revisa la vista previa y conserva los vínculos. La actualización afecta a todos los hosts vinculados.
-4. **Valida la migración.** En **Últimos datos** comprueba la versión `0.4.0`, la conexión a 1 y `veeam.ps.errors` vacío. Ejecuta `veeam.ps.inventory` y repite el sondeo tras el descubrimiento. Revisa `veeam.ps.inventory.status`, las dos páginas del panel y el histórico de un ítem existente. Si necesitas notificaciones, comprueba que las acciones incluyen la severidad Información.
+4. **Valida la migración.** En **Últimos datos** comprueba la versión `0.4.1`, la conexión a 1 y `veeam.ps.errors` vacío. Ejecuta `veeam.ps.inventory` y repite el sondeo tras el descubrimiento. Revisa `veeam.ps.inventory.status`, las dos páginas del panel y el histórico de un ítem existente. Si necesitas notificaciones, comprueba que las acciones incluyen la severidad Información.
 
 La [guía de PowerShell](Veeam-v13/README_POWERSHELL.md) explica los límites de la identificación, las lecturas parciales y la reversión. Se han usado datos simulados y validación estática. Queda pendiente el piloto con Veeam 13.2 y Zabbix 7.4.
 
@@ -80,6 +84,8 @@ Para probar el colector, las alertas y el panel con datos ficticios, utiliza Pow
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File tools/test-veeam-collector.ps1
+# Solo en Windows, con servicios simulados
+pwsh -NoProfile -NonInteractive -File tools/test-veeam-installer.ps1
 python tools/test-veeam-inventory.py
 ```
 
