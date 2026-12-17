@@ -16,7 +16,7 @@ function Get-CollectorFailure {
     # Do not publish exception text, paths or account names in Zabbix events.
     $detail = $Failure.Exception.ToString()
     switch -Regex ($detail) {
-        'certificate|certificado|TLS|SSL|trust relationship' { return 'TLS: check the server certificate and trust for the service identity.' }
+        'certificate|certificado|TLS|SSL|trust relationship' { return 'TLS: check the VBR certificate for the agent account. If the Veeam log confirms an empty trust list, verify the SHA256 in VBR before using Install-VeeamZabbix.ps1 -TrustSha256.' }
         'access denied|access is denied|unauthorized|authentication|logon|acceso denegado|permission|privilege|MFA' { return 'Access denied: check the service identity, authentication and Veeam role.' }
         'timeout|timed out|tiempo de espera' { return 'Timeout: check the Veeam service and connection.' }
         'noninteractive|non-interactive' { return 'Interactive prompt blocked: check TLS trust and authentication for the service identity.' }
@@ -890,7 +890,7 @@ function Update-Summary {
 $script:Result = [ordered]@{
     timestamp_utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     hostname = $env:COMPUTERNAME
-    script_version = "0.4.0"
+    script_version = "0.4.1"
     powershell = [ordered]@{
         version = $PSVersionTable.PSVersion.ToString()
         edition = [string] $PSVersionTable.PSEdition
