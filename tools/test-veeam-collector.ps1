@@ -93,4 +93,26 @@ foreach ($area in 'jobs','repositories','license') {
     Assert-True (($null -eq $r.repositories.data) -eq ($area -eq 'repositories')) 'Wrong repositories availability'
     Assert-True (($null -eq $r.license.daysRemaining) -eq ($area -eq 'license')) 'Wrong license availability'
 }
-Write-Output 'OK: VBR 13.2 PowerShell collector scenarios (simulated)'
+function Read-VmInventory ($scenario) {
+    $global:MockVbrScenario = $scenario
+    $global:MockVbrCalls = @()
+    $lines = @(& $collector -Vbr13 -Inventory)
+    Assert-True ($lines.Count -eq 1 -and $lines[0] -notmatch 'PRIVATE-DETAIL') 'Unsafe inventory output'
+    return ($lines[0] | ConvertFrom-Json)
+}
+$r = Read-VmInventory normal
+Assert-True (!$r.error -and ($global:MockVbrCalls -join ',') -eq 'connect,servers,sessions,tasks,disconnect') "Inventory isolation or session reuse failed: $($r.error)"
+$byName = @{}
+foreach ($vm in $r.inventory.data) { $byName[$vm.name] = $vm }
+Assert-True (!$byName.off -and !$byName.template -and !$byName.host -and $byName.unknown.powerUnknown) 'Unexpected power or template state'
+Assert-True ($byName.new.known -and $null -eq $byName.new.last -and $null -eq $byName.damaged.last) 'Invalid points counted'
+Assert-True ($byName.warn.warning -and $false -eq $byName.healthy.warning -and $false -eq $byName.renamed.warning) 'Task warning leaked across VMs'
+Assert-True ($byName.old.last -lt $r.inventory.sampled - 90*86400 -and $byName.healthy.last -gt $r.inventory.sampled - 2*86400) 'Latest point selection failed'
+Assert-True (@($r.inventory.data | Where-Object { $_.name -eq 'ambiguous' -and !$_.known }).Count -eq 2) 'Ambiguous name matched'
+foreach ($case in 'pointsError','inventoryError','denied','stopped') {
+    $r = Read-VmInventory $case
+    Assert-True ($null -eq $r.inventory -and $r.error) "Unsafe inventory after $case"
+}
+$r = Read-VmInventory noSessions
+Assert-True ($r.error -and $null -eq ($r.inventory.data | Where-Object name -eq 'warn').warning) 'Unavailable tasks treated as successful'
+Write-Output 'OK: VBR 13.2 PowerShell collector and VM inventory scenarios (simulated)'

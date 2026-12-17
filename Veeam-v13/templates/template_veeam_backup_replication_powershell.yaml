@@ -18,7 +18,10 @@ zabbix_export:
           Professional services and more information: https://www.ciberstorm.com
           Community templates: https://github.com/rubencastello1990/ciberstorm-zbx-templates
 
-        Revision 0.3.0 for VBR 13.2 on Windows:
+        Revision 0.4.0 for VBR 13.2 on Windows:
+          Deploy both fixed UserParameters. The separate six-hour VM inventory
+          covers powered-on VMware and Hyper-V VMs. Review veeam.ps.inventory.status
+          and the VM dashboard page before enabling notification actions.
           Local Backup Copy jobs share the existing job discovery and alerts.
           The host dashboard shows critical services, job results and free space.
           1. Install the matching VBR console and PowerShell 7 x64 (7.6.3 baseline).
@@ -28,6 +31,7 @@ zabbix_export:
           4. Replace the old UserParameter in the agent configuration or included file.
              Set Timeout=30 once. Do not enable remote commands or unsafe parameters.
              UserParameter=veeam.ps.metrics,("C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo -NoProfile -NonInteractive -File "C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1" -Vbr13)
+             UserParameter=veeam.ps.inventory,("C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo -NoProfile -NonInteractive -File "C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1" -Vbr13 -Inventory)
           5. Restart the agent and test from the Zabbix server or proxy:
              zabbix_get -s <VEEAM_SERVER_IP> -k veeam.ps.metrics -t 30
           6. Check veeam.ps.connection, veeam.ps.errors, job results and repositories.
@@ -39,7 +43,7 @@ zabbix_export:
         until the next successful read. Check the timestamp before using old values.
       vendor:
         name: CiberStorm
-        version: 0.3.0
+        version: 0.4.0
       groups:
         - name: Templates/Applications
       items:
@@ -457,7 +461,303 @@ zabbix_export:
               tags:
                 - tag: scope
                   value: capacity
+        - uuid: 976f3162d6924e27a3e58f21af7b4047
+          name: 'VM inventory: Read powered-on VM coverage'
+          key: veeam.ps.inventory
+          delay: 6h
+          history: '0'
+          value_type: TEXT
+          description: 'Separate read-only inventory. Automatic discovery never runs on a failed response.'
+          timeout: 30s
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var input, days = Number('{$VEEAM.VM.BACKUP.MAX.DAYS}');
+                  var exclude = '{$VEEAM.VM.EXCLUDE}'.toLowerCase().split(';').map(function (v) { return v.trim(); });
+                  try {
+                      input = JSON.parse(value);
+                      if (!isFinite(days) || days <= 0 || Math.floor(days) !== days) {
+                          return JSON.stringify({status:'Umbral de días no válido'});
+                      }
+                      var inv = input.inventory;
+                      if (!inv || !Array.isArray(inv.data) || !(inv.sampled > 0)) {
+                          return JSON.stringify({status:input.error || 'Inventario no disponible'});
+                      }
+                      var out = {data:[], states:{}, total:0, missing:0, stale:0, warning:0};
+                      var issues = [], unknown = 0, pending = 0, ignored = 0;
+                      for (var i = 0; i < inv.data.length; i++) {
+                          var vm = inv.data[i], id = vm.id;
+                          if (!/^[0-9a-f]{64}$/.test(id) || !vm.name || !vm.platform || out.states[id]) {
+                              throw 'Invalid inventory identifier';
+                          }
+                          if (exclude.indexOf(vm.name.toLowerCase()) >= 0 || exclude.indexOf(id) >= 0) {
+                              ignored++;
+                              continue;
+                          }
+                          var state = {missing:null, stale:null, warning:null, detail:'Sin verificar'};
+                          out.states[id] = state;
+                          if (vm.powerUnknown) { unknown++; continue; }
+                          out.total++;
+                          out.data.push({id:id, name:vm.name, platform:vm.platform});
+                          if (vm.known !== true || (vm.last !== null && !(typeof vm.last === 'number' && vm.last > 0))) {
+                              unknown++;
+                              continue;
+                          }
+                          state.missing = vm.last === null ? 1 : 0;
+                          state.stale = vm.last !== null && inv.sampled - vm.last > days * 86400 ? 1 : 0;
+                          if (state.missing || typeof vm.warning === 'boolean') {
+                              state.warning = vm.warning === true ? 1 : 0;
+                          } else {
+                              pending++;
+                          }
+                          var flags = [];
+                          if (state.missing) { out.missing++; flags.push('Sin copia'); }
+                          if (state.stale) { out.stale++; flags.push('Más de ' + days + ' días'); }
+                          if (state.warning) { out.warning++; flags.push('Warning'); }
+                          var date = vm.last === null ? '' : new Date(vm.last * 1000).toISOString().slice(0,16).replace('T',' ') + ' UTC';
+                          state.detail = flags.join(' + ') + (flags.length && date ? ' · ' : '') + date;
+                          if (state.warning === null) state.detail += ' · tarea sin verificar';
+                          if (flags.length) issues.push(vm.name.replace(/[\r\n]/g,' ') + ' [' + vm.platform + ']  ·  ' + state.detail);
+                      }
+                      out.status = (unknown || pending || input.error ? 'Parcial' : 'OK') + ' · Sin verificar ' + unknown +
+                          ' · Tareas desconocidas ' + pending + ' · Excluidas ' + ignored + (input.error ? ' · ' + input.error : '');
+                      out.affected = issues.length ? issues.sort().slice(0,100).join('\n') : 'Sin incidencias confirmadas';
+                      if (issues.length > 100) out.affected += '\n… +' + (issues.length - 100);
+                      return JSON.stringify(out);
+                  } catch (error) {
+                      return JSON.stringify({status:'Inventario inválido. Revisar la clave del agente.'});
+                  }
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 8d07bb6e489b4aa19ba46ed55a98ea9b
+          name: 'VM inventory: Audit status'
+          type: DEPENDENT
+          key: veeam.ps.inventory.status
+          value_type: TEXT
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.inventory
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: bb7e9d19d4584399a32a0d041813331b
+          name: 'VM inventory: Powered-on VMs monitored'
+          type: DEPENDENT
+          key: veeam.ps.inventory.total
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.total
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.inventory
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 59fe8822d6a241e193e0932d0cc2e007
+          name: 'VM inventory: Without available backup'
+          type: DEPENDENT
+          key: veeam.ps.inventory.missing
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.missing
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.inventory
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: c5cfec8a6599483499166c40181bbddd
+          name: 'VM inventory: Older than threshold'
+          type: DEPENDENT
+          key: veeam.ps.inventory.stale
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.stale
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.inventory
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 4c387c5f49be49db837f33f13ca40c5e
+          name: 'VM inventory: Latest backup task with Warning'
+          type: DEPENDENT
+          key: veeam.ps.inventory.warning
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.warning
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.inventory
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: f29982a0b4c24560b1289fe1c1057f55
+          name: 'VM inventory: Affected VMs and last backup'
+          type: DEPENDENT
+          key: veeam.ps.inventory.affected
+          value_type: TEXT
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.affected
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.inventory
+          tags:
+            - tag: component
+              value: inventory
       discovery_rules:
+        - uuid: 3616ae665bac403cb41be2ea51aab52c
+          name: 'Powered-on virtual machines'
+          type: DEPENDENT
+          key: veeam.ps.vm.discovery
+          description: 'Keys use a stable hash of platform and infrastructure ID. Poll inventory again after initial discovery.'
+          item_prototypes:
+            - uuid: 6ddd7279a138491a87e51a1cb6017419
+              name: 'VM [{#VMNAME}] [{#PLATFORM}]: Last backup and status'
+              type: DEPENDENT
+              key: 'veeam.ps.vm.detail[{#VMID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var states = JSON.parse(value).states;
+                      if (!states) return null;
+                      var vm = states['{#VMID}'];
+                      return vm ? vm.detail : 'Fuera de seguimiento';
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: veeam.ps.inventory
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: vm
+                  value: '{#VMNAME}'
+            - uuid: 3b1c60e4319f4bfba00fe616185c252c
+              name: 'VM [{#VMNAME}] [{#PLATFORM}]: No backup'
+              type: DEPENDENT
+              key: 'veeam.ps.vm.missing[{#VMID}]'
+              history: 365d
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var states = JSON.parse(value).states;
+                      if (!states) return null;
+                      var vm = states['{#VMID}'];
+                      return vm ? vm.missing : 0;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED
+              master_item:
+                key: veeam.ps.inventory
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: vm
+                  value: '{#VMNAME}'
+              trigger_prototypes:
+                - uuid: ca6d793d83d942afa53cfd68c140b7e7
+                  expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.vm.missing[{#VMID}])=1'
+                  name: 'Veeam Backup: VM [{#VMNAME}] [{#PLATFORM}] sin copia disponible'
+                  priority: INFO
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: inventory
+                    - tag: vm
+                      value: '{#VMNAME}'
+            - uuid: 39bc2c8a8387440e9ed7a23b33a5d6a6
+              name: 'VM [{#VMNAME}] [{#PLATFORM}]: Backup older than limit'
+              type: DEPENDENT
+              key: 'veeam.ps.vm.stale[{#VMID}]'
+              history: 365d
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var states = JSON.parse(value).states;
+                      if (!states) return null;
+                      var vm = states['{#VMID}'];
+                      return vm ? vm.stale : 0;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED
+              master_item:
+                key: veeam.ps.inventory
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: vm
+                  value: '{#VMNAME}'
+              trigger_prototypes:
+                - uuid: f2ef2ac7108c40dc9cc3a0ff3725190d
+                  expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.vm.stale[{#VMID}])=1'
+                  name: 'Veeam Backup: VM [{#VMNAME}] [{#PLATFORM}] última copia de hace más de {$VEEAM.VM.BACKUP.MAX.DAYS} días'
+                  priority: INFO
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: inventory
+                    - tag: vm
+                      value: '{#VMNAME}'
+            - uuid: e510d79bcba14995964984cae89daabc
+              name: 'VM [{#VMNAME}] [{#PLATFORM}]: Warning on the latest backup task'
+              type: DEPENDENT
+              key: 'veeam.ps.vm.warning[{#VMID}]'
+              history: 365d
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var states = JSON.parse(value).states;
+                      if (!states) return null;
+                      var vm = states['{#VMID}'];
+                      return vm ? vm.warning : 0;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED
+              master_item:
+                key: veeam.ps.inventory
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: vm
+                  value: '{#VMNAME}'
+              trigger_prototypes:
+                - uuid: 5bf794272d84447d9e7e9bb7aa1bd3c7
+                  expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.vm.warning[{#VMID}])=1'
+                  name: 'Veeam Backup: VM [{#VMNAME}] [{#PLATFORM}] última copia con Warning'
+                  priority: INFO
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: inventory
+                    - tag: vm
+                      value: '{#VMNAME}'
+          master_item:
+            key: veeam.ps.inventory
+          lld_macro_paths:
+            - lld_macro: '{#VMID}'
+              path: $.id
+            - lld_macro: '{#VMNAME}'
+              path: $.name
+            - lld_macro: '{#PLATFORM}'
+              path: $.platform
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.data
+              error_handler: DISCARD_VALUE
         - uuid: 6307aaadbb874ea796b21d6f70de1bab
           name: 'Critical automatic Veeam services'
           type: DEPENDENT
@@ -844,6 +1144,12 @@ zabbix_export:
         - tag: target
           value: veeam
       macros:
+        - macro: '{$VEEAM.VM.BACKUP.MAX.DAYS}'
+          value: '90'
+          description: 'Positive integer. Only older restore points raise the age alert.'
+        - macro: '{$VEEAM.VM.EXCLUDE}'
+          value: ''
+          description: 'Semicolon-separated exact VM names or 64-character discovery IDs. Use IDs for duplicate names or special characters.'
         - macro: '{$VEEAM.SERVICE.MATCHES}'
           value: '^Veeam(Broker|Transport|Mount|HvIntegration)Svc$'
           description: 'Local services with automatic startup. VeeamBackupSvc is always checked separately.'
@@ -1061,4 +1367,154 @@ zabbix_export:
                       value: '3'
                     - type: INTEGER
                       name: item_ordering_limit
+                      value: '20'
+            - name: 'Protección de máquinas virtuales'
+              widgets:
+                - type: item
+                  name: 'Encendidas en seguimiento'
+                  x: '0'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.inventory.total
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                - type: item
+                  name: 'Sin copia'
+                  x: '18'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.inventory.missing
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '1'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: '4977BD'
+                - type: item
+                  name: 'Copia antigua'
+                  x: '36'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.inventory.stale
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '1'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: '4977BD'
+                - type: item
+                  name: 'Última copia con Warning'
+                  x: '54'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.inventory.warning
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '1'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: '4977BD'
+                - type: itemhistory
+                  name: 'Última consulta del inventario'
+                  x: '0'
+                  y: '3'
+                  width: '72'
+                  height: '3'
+                  fields:
+                    - type: STRING
+                      name: columns.0.name
+                      value: 'Cobertura de la lectura'
+                    - type: ITEM
+                      name: columns.0.itemid
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.inventory.status
+                    - type: INTEGER
+                      name: show_timestamp
+                      value: '1'
+                    - type: INTEGER
+                      name: show_lines
+                      value: '1'
+                - type: itemhistory
+                  name: 'Máquinas afectadas · hasta 100'
+                  x: '0'
+                  y: '6'
+                  width: '72'
+                  height: '7'
+                  fields:
+                    - type: STRING
+                      name: columns.0.name
+                      value: 'Máquina, plataforma, motivo y última copia disponible'
+                    - type: ITEM
+                      name: columns.0.itemid
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.inventory.affected
+                    - type: INTEGER
+                      name: show_timestamp
+                      value: '1'
+                    - type: INTEGER
+                      name: show_lines
+                      value: '1'
+                - type: problems
+                  name: 'Avisos de máquinas pendientes'
+                  x: '0'
+                  y: '13'
+                  width: '72'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: show
+                      value: '3'
+                    - type: STRING
+                      name: problem
+                      value: 'Veeam Backup: VM ['
+                    - type: INTEGER
+                      name: show_lines
                       value: '20'
