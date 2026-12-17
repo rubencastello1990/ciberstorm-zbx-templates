@@ -3,7 +3,9 @@ param(
     [int] $MaxSessions = 100,
     [switch] $CollectSessions,
     [switch] $Vbr13,
-    [switch] $Inventory
+    [switch] $Inventory,
+    [switch] $CheckCertificate,
+    [ValidatePattern('\A[0-9A-Fa-f]{64}\z')][string] $TrustSha256
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,7 +18,7 @@ function Get-CollectorFailure {
     # Do not publish exception text, paths or account names in Zabbix events.
     $detail = $Failure.Exception.ToString()
     switch -Regex ($detail) {
-        'certificate|certificado|TLS|SSL|trust relationship' { return 'TLS: check the VBR certificate for the agent account. If the Veeam log confirms an empty trust list, verify the SHA256 in VBR before using Install-VeeamZabbix.ps1 -TrustSha256.' }
+        'certificate|certificado|TLS|SSL|trust relationship' { return 'TLS: VBR did not establish a trusted local connection. Check the agent log and run the 0.4.2 installer from a trusted VBR account.' }
         'access denied|access is denied|unauthorized|authentication|logon|acceso denegado|permission|privilege|MFA' { return 'Access denied: check the service identity, authentication and Veeam role.' }
         'timeout|timed out|tiempo de espera' { return 'Timeout: check the Veeam service and connection.' }
         'noninteractive|non-interactive' { return 'Interactive prompt blocked: check TLS trust and authentication for the service identity.' }
@@ -252,6 +254,36 @@ function Import-LegacyVeeamPowerShell {
     }
 }
 
+# VBR 13.2 does not take a fingerprint argument. Check the loopback
+# certificate independently before allowing the noninteractive TLS retry.
+# The port is fixed in production. Tests use an ephemeral loopback listener.
+function Test-VbrLoopbackCertificate {
+    param([string]$Expected,[int]$Port=443)
+    if ($Expected -notmatch '\A[0-9a-f]{64}\z') { return $false }
+    $tcp = [Net.Sockets.TcpClient]::new()
+    $tls = $null
+    try {
+        $tcp.ReceiveTimeout = 3000
+        $tcp.SendTimeout = 3000
+        if (!$tcp.ConnectAsync([Net.IPAddress]::Loopback,$Port).Wait(2000)) { return $false }
+        $validate = {
+            param($sender,$leaf,$chain,$errors)
+            if (!$leaf) { return $false }
+            $now = [DateTime]::UtcNow
+            return ($leaf.NotBefore.ToUniversalTime() -le $now -and $leaf.NotAfter.ToUniversalTime() -gt $now -and
+                $leaf.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -eq $Expected)
+        }.GetNewClosure()
+        $tls = [Net.Security.SslStream]::new($tcp.GetStream(),$false,[Net.Security.RemoteCertificateValidationCallback]$validate)
+        $tls.AuthenticateAsClient('127.0.0.1')
+        return $tls.IsAuthenticated -and $tls.IsEncrypted
+    }
+    catch { return $false }
+    finally {
+        if ($tls) { $tls.Dispose() }
+        $tcp.Dispose()
+    }
+}
+
 function Invoke-Vbr13Collection {
     $psInfo = $script:Result.veeam.powershell
     if (!$script:Result.powershell.is_64bit -or $PSVersionTable.PSVersion -lt [version]'7.6.3') {
@@ -288,22 +320,61 @@ function Invoke-Vbr13Collection {
         return
     }
 
+    $opened = $false
+    $psInfo.tls_mode = 'native'
     try {
-        Connect-VBRServer -Server localhost -Timeout 10 -ErrorAction Stop | Out-Null
-        $psInfo.connected = $true
-    }
-    catch {
-        Add-CollectorError 'connect' ("Connect-VBRServer failed. " + (Get-CollectorFailure $_))
-        return
-    }
-
-    try {
+        $server = 'localhost'
+        if ($TrustSha256) {
+            # Use the same literal loopback address for the check and VBR.
+            $server = '127.0.0.1'
+            $psInfo.tls_mode = 'pinned'
+            if (!(Test-VbrLoopbackCertificate $TrustSha256)) {
+                Add-CollectorError 'connect' 'TLS: cannot verify local VBR on 127.0.0.1:443. Check availability, validity and SHA256. No certificate accepted.'
+                return
+            }
+        }
+        try {
+            try {
+                Connect-VBRServer -Server $server -Timeout 10 -ErrorAction Stop | Out-Null
+            }
+            catch {
+                # Stack traces also contain parameter names such as timeout.
+                $messages = for ($ex = $_.Exception; $ex; $ex = $ex.InnerException) { $ex.Message }
+                $reason = $messages -join ' '
+                if (!$TrustSha256 -or $_.Exception.ToString() -notmatch 'certificate|certificado|SSL|TLS|trust relationship' -or
+                    $reason -match 'access denied|unauthorized|acceso denegado|MFA|logon failure|timeout|timed out|tiempo de espera') { throw }
+                if (!(Get-Command Connect-VBRServer -ErrorAction Stop).Parameters.ContainsKey('ForceAcceptTlsCertificate')) { throw }
+                # This switch takes no hash. Check again immediately before the
+                # single retry. Never enable it for an arbitrary host or error.
+                if (!(Test-VbrLoopbackCertificate $TrustSha256)) {
+                    Add-CollectorError 'connect' 'TLS: certificate recheck failed. No retry.'
+                    return
+                }
+                $psInfo.tls_mode = 'pinned-retry'
+                Connect-VBRServer -Server '127.0.0.1' -Timeout 10 -ForceAcceptTlsCertificate -ErrorAction Stop | Out-Null
+            }
+            $opened = $true
+            if ($TrustSha256) {
+                $reported = (Get-VBRSecurityOptions -ErrorAction Stop).Certificate.ThumbprintSha256
+                if (!$reported -or ([string]$reported).Trim() -ne $TrustSha256) {
+                    Add-CollectorError 'connect' 'TLS: VBR reported a different or missing SHA256. Collection stopped.'
+                    return
+                }
+            }
+            $psInfo.connected = $true
+        }
+        catch {
+            Add-CollectorError 'connect' ("Connect-VBRServer or security check failed. " + (Get-CollectorFailure $_))
+            return
+        }
         if ($Inventory) { Get-VeeamVmInventory }
         else { Invoke-VeeamQueries }
     }
     finally {
-        try { Disconnect-VBRServer -ErrorAction Stop | Out-Null }
-        catch { Add-CollectorError 'disconnect' (Get-CollectorFailure $_) }
+        if ($opened) {
+            try { Disconnect-VBRServer -ErrorAction Stop | Out-Null }
+            catch { Add-CollectorError 'disconnect' (Get-CollectorFailure $_) }
+        }
     }
 }
 
@@ -887,10 +958,16 @@ function Update-Summary {
     $script:Result.error = (@($script:Result.errors) | ForEach-Object { "[{0}] {1}" -f $_.area, $_.message }) -join "; "
 }
 
+if ($CheckCertificate) {
+    if (!$TrustSha256 -or !(Test-VbrLoopbackCertificate $TrustSha256)) { throw 'TLS: local VBR certificate check failed.' }
+    Write-Output 'TLS_OK'
+    return
+}
+
 $script:Result = [ordered]@{
     timestamp_utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     hostname = $env:COMPUTERNAME
-    script_version = "0.4.1"
+    script_version = "0.4.2"
     powershell = [ordered]@{
         version = $PSVersionTable.PSVersion.ToString()
         edition = [string] $PSVersionTable.PSEdition

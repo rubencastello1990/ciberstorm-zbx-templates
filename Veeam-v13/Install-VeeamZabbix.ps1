@@ -18,10 +18,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Release = '0.4.1'
-$CollectorHash = '6E03A1B240F362ECDD65E7CFE382EAF379E3CFFF492B1A3E71868640868A9001'
+$Release = '0.4.2'
+$CollectorHash = '040349A6072CE4B4D79EB5C849FF61866B5DD1BE70E0985D6858BD351400D942'
 $Utf8 = [Text.UTF8Encoding]::new($false,$true)
-$StoreName = 'Veeam Backup and Replication'
 $Collector = Join-Path $PSScriptRoot 'scripts\veeam-ps-metrics.ps1'
 
 function Resolve-LocalFilePath([string]$Value, [string]$Base) {
@@ -103,6 +102,10 @@ function Read-AgentConfig($Graph,[string]$Path,[int]$Depth=0) {
             $key = $Matches[1]; $command = $Matches[2]
             if ($Graph.KeysFound.ContainsKey($key)) { throw "Clave duplicada veeam.ps.$key. Revisa $Path" }
             $Graph.KeysFound[$key] = $doc
+            if ($command -match '\s-TrustSha256\b') {
+                if ($command -notmatch '\s-TrustSha256\s+([0-9a-f]{64})(?=[\s)]|$)') { throw "Huella incorrecta en $Path" }
+                $Graph.Pins += $Matches[1].ToUpperInvariant()
+            }
             if ($command -match '(?i)\s-File\s+(?:"([^"]+)"|([^\s)]+))') {
                 $old = $Matches[1]+$Matches[2]
                 if ([IO.Path]::GetFileName($old) -ieq 'veeam-ps-metrics.ps1' -and [IO.Path]::IsPathRooted($old)) {
@@ -123,10 +126,15 @@ function Add-ConfigLine($Doc,[string]$Line) {
     $Doc.Text += $Line + $Doc.Eol
 }
 
-function New-AgentPlan($Agent,[string]$Runtime,[string]$IncludeDir) {
+function New-AgentPlan($Agent,[string]$Runtime,[string]$IncludeDir,[string]$Pin) {
     $root = [IO.Path]::GetDirectoryName($Agent.Config)
-    $g = @{Files=[ordered]@{}; Base=$root; Dirs=@(); Scripts=@(); KeysFound=@{}; Settings=@{}}
+    $g = @{Files=[ordered]@{}; Base=$root; Dirs=@(); Pins=@(); Runtime=$Runtime; Scripts=@(); KeysFound=@{}; Settings=@{}}
     Read-AgentConfig $g $Agent.Config
+    $existing = @($g.Pins | Sort-Object -Unique)
+    if ($existing.Count -gt 1) { throw 'Las claves tienen huellas TLS diferentes. Revisa el agente.' }
+    if (!$Pin -and $existing.Count) { $Pin = $existing[0] }
+    if ($Pin -and $Pin -notmatch '\A[0-9a-f]{64}\z') { throw 'Huella TLS incorrecta.' }
+    $g.Pin = ([string]$Pin).ToUpperInvariant()
     $main = $g.Files[$Agent.Config]
     $previous = @($g.Scripts | Sort-Object -Unique)
     if ($previous.Count -gt 1) { throw 'Las claves apuntan a scripts distintos. Unifica las rutas antes de actualizar.' }
@@ -155,6 +163,7 @@ function New-AgentPlan($Agent,[string]$Runtime,[string]$IncludeDir) {
     }
     foreach ($key in 'metrics','inventory') {
         $extra = if ($key -eq 'inventory') { ' -Inventory' } else { '' }
+        if ($g.Pin) { $extra += ' -TrustSha256 '+$g.Pin }
         $line = 'UserParameter=veeam.ps.{0},("{1}" -NoLogo -NoProfile -NonInteractive -File "{2}" -Vbr13{3})' -f $key,$Runtime,$dest,$extra
         $doc = $g.KeysFound[$key]
         if ($doc) {
@@ -224,67 +233,50 @@ function Install-PowerShellPackage([string]$Path) {
     if ($p.ExitCode -ne 0) { throw "Error de instalacion MSI $($p.ExitCode)" }
 }
 
-function Get-ServiceSid([string]$Account) {
-    switch -Regex ($Account) {
-        '^(LocalSystem|NT AUTHORITY\\SYSTEM)$' { return 'S-1-5-18' }
-        '^NT AUTHORITY\\LocalService$' { return 'S-1-5-19' }
-        '^NT AUTHORITY\\NetworkService$' { return 'S-1-5-20' }
-    }
-    $name = $Account -replace '^\.\\',"$env:COMPUTERNAME\"
-    ([Security.Principal.NTAccount]::new($name)).Translate([Security.Principal.SecurityIdentifier]).Value
-}
-
 function Get-CertHash($Certificate) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { [BitConverter]::ToString($sha.ComputeHash($Certificate.RawData)).Replace('-','') }
     finally { $sha.Dispose() }
 }
 
-# Only copy a previously verified public certificate. Never trust a certificate
-# fetched from the network and never promote it to a Windows root.
-function Find-PinnedCertificate([string]$Hash) {
-    foreach ($directory in "Cert:\CurrentUser\$StoreName","Cert:\LocalMachine\$StoreName",'Cert:\LocalMachine\My') {
-        if (!(Test-Path -LiteralPath $directory)) { continue }
-        foreach ($cert in (Get-ChildItem -LiteralPath $directory)) {
-            if ((Get-CertHash $cert) -eq $Hash) {
-                if ($cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -le (Get-Date)) { throw 'Certificado fuera de vigencia.' }
-                return $cert
+# An account that already trusts VBR can read its certificate through
+# Get-VBRSecurityOptions. On a fresh host, only consider an unambiguous
+# Veeam server certificate with a private key in a machine store.
+function Find-MachinePin {
+    $now = Get-Date
+    $pins = foreach ($dir in 'Cert:\LocalMachine\My','Cert:\LocalMachine\Veeam Backup and Replication') {
+        if (!(Test-Path -LiteralPath $dir)) { continue }
+        foreach ($cert in (Get-ChildItem -LiteralPath $dir)) {
+            if ($cert.HasPrivateKey -and $cert.Subject -eq 'CN=Veeam Backup Server Certificate' -and
+                $cert.NotBefore -le $now -and $cert.NotAfter -gt $now) {
+                Get-CertHash $cert
             }
         }
     }
-    throw 'La huella SHA256 no coincide con un certificado local. Comprueba el certificado en la consola Veeam antes de continuar.'
+    $unique = @($pins | Sort-Object -Unique)
+    if ($unique.Count -eq 1) { return $unique[0] }
 }
 
-function Add-AgentTrust([string]$Sid,$Certificate) {
-    # Native Windows CERT_SYSTEM_STORE_USERS, addressed by the service user SID.
-    # Restrict the target store name and add only DER bytes (no key properties).
-    if ($Sid -notmatch '^S-1-5-(\d+-)*\d+$') { throw 'SID no admitido.' }
-    if (!('CiberStorm.VeeamUserStore' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.ComponentModel;
-namespace CiberStorm {
- public static class VeeamUserStore {
-    [DllImport("crypt32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
-    static extern IntPtr CertOpenStore(IntPtr provider, uint enc, IntPtr prov, uint flags, string name);
-    [DllImport("crypt32.dll",SetLastError=true)]
-    static extern bool CertAddEncodedCertificateToStore(IntPtr handle,uint enc,byte[] der,uint len,uint mode,IntPtr ctx);
-    [DllImport("crypt32.dll")]
-    static extern bool CertCloseStore(IntPtr handle,uint flags);
-    public static void Add(string sid, byte[] der) {
-        var h=CertOpenStore(new IntPtr(10),0,IntPtr.Zero,0x00060000,sid+@"\Veeam Backup and Replication");
-        if(h==IntPtr.Zero) throw new Win32Exception();
-        try {
-            if(!CertAddEncodedCertificateToStore(h,1,der,(uint)der.Length,2,IntPtr.Zero))
-                throw new Win32Exception();
-        } finally { CertCloseStore(h,0); }
+function Resolve-InstallerPin([string]$Configured,[string]$Requested,[string]$FromVbr) {
+    foreach ($hash in $Requested,$Configured,$FromVbr) {
+        if ($hash -and $hash -notmatch '\A[0-9A-Fa-f]{64}\z') { throw 'Huella TLS incorrecta.' }
     }
- }
+    if ($Requested) { return $Requested.ToUpperInvariant() }
+    if ($Configured) { return $Configured.ToUpperInvariant() }
+    if ($FromVbr) { return $FromVbr.ToUpperInvariant() }
+    return Find-MachinePin
 }
-'@
+
+function Confirm-LocalCertificate($Plan) {
+    if (!$Plan.Pin) { return }
+    if ((Get-FileHash -LiteralPath $Plan.Destination -Algorithm SHA256).Hash -ne $CollectorHash) {
+        throw 'El colector instalado no coincide con el paquete.'
     }
-    [CiberStorm.VeeamUserStore]::Add($Sid,$Certificate.RawData)
+    $answer = & $Plan.Runtime -NoLogo -NoProfile -NonInteractive -File $Plan.Destination -CheckCertificate -TrustSha256 $Plan.Pin
+    if ($LASTEXITCODE -ne 0 -or $answer -is [array] -or $answer -ne 'TLS_OK') {
+        throw 'TLS: no se pudo verificar 127.0.0.1:443. Revisa la validez y SHA-256 del certificado de VBR antes de actualizar la confianza.'
+    }
+    Write-Host '[OK] Certificado local comprobado. Falta validar la cuenta del servicio.'
 }
 
 function Test-ProtectedPath([string]$Path) {
@@ -337,7 +329,7 @@ function Restart-SelectedAgent($Agent) {
     if ($svc.Status -ne 'Running') { throw 'El agente se ha detenido durante el arranque.' }
 }
 
-function Save-AgentPlan($Agent,$Plan,$NeedsScript,$Certificate,$Sid) {
+function Save-AgentPlan($Agent,$Plan,$NeedsScript) {
     $edits = @($Plan.Changes)
     if ($NeedsScript) { $edits = @(@{Path=$Plan.Destination;Script=$true}) + $edits }
     $backup = $null
@@ -379,14 +371,11 @@ function Save-AgentPlan($Agent,$Plan,$NeedsScript,$Certificate,$Sid) {
                 Unblock-File -LiteralPath $edit.Path
             } else { [IO.File]::WriteAllText($edit.Path,$edit.Text,$Utf8) }
         }
+        Confirm-LocalCertificate $Plan
         Test-AgentConfig $Agent
         if ($Plan.Changes.Count) {
             $restart = $true
             Restart-SelectedAgent $Agent
-        }
-        if ($Certificate) {
-            Add-AgentTrust $Sid $Certificate
-            Write-Host '[OK] Certificado publico registrado en el almacen Veeam de la cuenta del agente.'
         }
     } catch {
         $cause = $_
@@ -475,7 +464,7 @@ function Invoke-VeeamSetup {
     Write-Host "Agente: $($agent.Exe)"
     Write-Host "Configuracion: $($agent.Config)"
     $runtime = Get-RuntimeInfo $PowerShellPath
-    $plan = New-AgentPlan $agent $runtime.Path $IncludeDirectory
+    $plan = New-AgentPlan $agent $runtime.Path $IncludeDirectory $TrustSha256
     $blockers = @()
     $vbr = $services | Where-Object Name -eq 'VeeamBackupSvc'
     if ($vbr.State -ne 'Running') { $blockers += 'No se encuentra VeeamBackupSvc en ejecucion.' }
@@ -493,17 +482,8 @@ function Invoke-VeeamSetup {
     elseif (Test-Path -LiteralPath $manifest -PathType Leaf) { Write-Host "Manifiesto: $manifest" }
     else { $blockers += 'Falta Veeam.Backup.PowerShell. Instala la consola de VBR 13.2.' }
     if ($agent.State -ne 'Running') { $blockers += 'Inicia el agente seleccionado antes de instalar.' }
-    $sid = Get-ServiceSid $agent.Account
-    $store = "Registry::HKEY_USERS\$sid\Software\Microsoft\SystemCertificates\$StoreName\Certificates"
-    $cert = $null
-    if ($TrustSha256) {
-        if (!(Test-Path -LiteralPath "Registry::HKEY_USERS\$sid")) { throw 'Perfil del servicio no cargado. No se puede registrar el certificado.' }
-        $candidate = Find-PinnedCertificate $TrustSha256
-        if (Test-Path -LiteralPath "$store\$($candidate.Thumbprint)") { Write-Host 'Certificado ya registrado para el servicio.' }
-        else { $cert = $candidate; Write-Host "Certificado a registrar para $($agent.Account): $TrustSha256" }
-    } else {
-        Write-Host 'Sin cambios TLS. Si Veeam solicita confianza, usa -TrustSha256 con la huella verificada del servidor.'
-    }
+    if ($plan.Pin) { Write-Host 'TLS: se comprobara la huella seleccionada antes de aplicar el reinicio.' }
+    else { Write-Host 'TLS automatico: la huella se resolvera al instalar. El plan puede requerir actualizar las dos claves y reiniciar.' }
     $needsScript = ![IO.File]::Exists($plan.Destination) -or
         (Get-FileHash -LiteralPath $plan.Destination).Hash -ne $CollectorHash -or
         [bool](Get-Item -LiteralPath $plan.Destination -Stream Zone.Identifier -ErrorAction SilentlyContinue)
@@ -513,7 +493,8 @@ function Invoke-VeeamSetup {
             $blockers += 'Existe un script sin identificar en el destino. Revisa la ruta antes de instalar.'
         }
     }
-    Write-Host "Copiar o desbloquear el colector: $needsScript. Reinicio previsto: $([bool]$plan.Changes.Count)"
+    $restartInfo = if ($plan.Changes.Count) { 'Si' } elseif (!$plan.Pin) { 'Depende del descubrimiento TLS' } else { 'No' }
+    Write-Host "Copiar o desbloquear el colector: $needsScript. Reinicio previsto: $restartInfo"
     Write-Host "PowerShell x64: $($runtime.Path) $($runtime.Version)"
     if (!$runtime.Ready -and ($CheckOnly -or !$PowerShellMsi)) {
         $blockers += 'Se requiere PowerShell 7.6.3+ x64. Para instalarlo usa -PowerShellMsi con un MSI de Microsoft.'
@@ -532,20 +513,27 @@ function Invoke-VeeamSetup {
         Install-PowerShellPackage $PowerShellMsi
         $runtime = Get-RuntimeInfo $PowerShellPath
         if (!$runtime.Ready) { throw 'PowerShell no disponible tras instalar. Revisa -PowerShellPath.' }
-        $plan = New-AgentPlan $agent $runtime.Path $IncludeDirectory
+        $plan = New-AgentPlan $agent $runtime.Path $IncludeDirectory $TrustSha256
     }
-    $probe = {
-        $ErrorActionPreference = 'Stop'
-        if (![Environment]::Is64BitProcess -or $PSVersionTable.PSVersion -lt [version]'7.6.3' -or
-            (Get-ExecutionPolicy) -in 'Restricted','AllSigned') { exit 1 }
-        $m = Get-Module -ListAvailable Veeam.Backup.PowerShell | Sort-Object Version -Descending | Select-Object -First 1
-        $path = if ($m) { $m.Path } else { Join-Path $env:ProgramFiles 'Veeam\Backup and Replication\Console\Veeam.Backup.PowerShell\Veeam.Backup.PowerShell.psd1' }
-        Import-Module $path -DisableNameChecking
-        Get-Command Connect-VBRServer,Get-VBRJob -ErrorAction Stop | Out-Null
+    $fromVbr = Read-VbrTrustedPin $runtime.Path
+    $pin = Resolve-InstallerPin $plan.Pin $TrustSha256 $fromVbr
+    if ($pin) {
+        if ($fromVbr -and $pin -ne $fromVbr) { throw 'La huella y VBR no coinciden. Verifica la renovacion antes de cambiar -TrustSha256.' }
+        Write-Host "TLS: SHA-256 local seleccionada $pin"
+        if ($plan.Pin -ne $pin) {
+            $updated = New-AgentPlan $agent $runtime.Path $IncludeDirectory $pin
+            if ($updated.Destination -ne $plan.Destination -or $updated.Files.Count -ne $plan.Files.Count) { throw 'Las rutas del agente han cambiado. Repite el diagnostico.' }
+            foreach ($path in $updated.Files.Keys) {
+                if (!$plan.Files.Contains($path) -or $plan.Files[$path].Original -cne $updated.Files[$path].Original) {
+                    throw 'La configuracion cambio durante el descubrimiento TLS. Repite el diagnostico.'
+                }
+            }
+            $plan = $updated
+        }
+    } else {
+        Write-Warning 'Sin referencia TLS segura. Se utilizara la validacion nativa de Veeam. Si falla, repite desde una cuenta con acceso a VBR o indica -TrustSha256.'
     }
-    & $runtime.Path -NoLogo -NoProfile -NonInteractive -Command ($probe.ToString())
-    if ($LASTEXITCODE) { throw 'Comprueba la directiva de firma, PowerShell x64 y el modulo Veeam de la consola.' }
-    Save-AgentPlan $agent $plan $needsScript $cert $sid
+    Save-AgentPlan $agent $plan $needsScript
     Write-Host '[OK] Archivos y configuracion del agente validados.'
     try { $verified = Test-ServiceResults $agent $plan.Settings } catch { $verified = $false }
     if (!$verified) {
@@ -553,6 +541,36 @@ function Invoke-VeeamSetup {
         exit 2
     }
     Write-Host '[OK] Ambas claves verificadas en el servicio.'
+}
+
+function Read-VbrTrustedPin([string]$RuntimePath) {
+    $probe = {
+        $ErrorActionPreference = 'Stop'
+        if (![Environment]::Is64BitProcess -or $PSVersionTable.PSVersion -lt [version]'7.6.3' -or
+            (Get-ExecutionPolicy) -in 'Restricted','AllSigned') { exit 1 }
+        $m = Get-Module -ListAvailable Veeam.Backup.PowerShell | Sort-Object Version -Descending | Select-Object -First 1
+        $path = if ($m) { $m.Path } else { Join-Path $env:ProgramFiles 'Veeam\Backup and Replication\Console\Veeam.Backup.PowerShell\Veeam.Backup.PowerShell.psd1' }
+        Import-Module $path -DisableNameChecking
+        Get-Command Connect-VBRServer,Get-VBRJob,Get-VBRSecurityOptions -ErrorAction Stop | Out-Null
+        $opened = $false
+        try {
+            Connect-VBRServer -Server localhost -Timeout 10 -ErrorAction Stop | Out-Null
+            $opened = $true
+            $hash = [string](Get-VBRSecurityOptions -ErrorAction Stop).Certificate.ThumbprintSha256
+            if ($hash -match '\A[0-9a-f]{64}\z') { Write-Output ('VBR_SHA256='+$hash) }
+        } catch {
+            # No interactive confirmation. An existing pin, explicit pin or
+            # local machine certificate may still be available.
+            Write-Output 'VBR_UNAVAILABLE'
+        } finally {
+            if ($opened) { Disconnect-VBRServer -ErrorAction SilentlyContinue | Out-Null }
+        }
+        exit 0
+    }
+    $result = @(& $RuntimePath -NoLogo -NoProfile -NonInteractive -Command ($probe.ToString()))
+    if ($LASTEXITCODE) { throw 'Comprueba la directiva de firma, PowerShell x64 y el modulo Veeam de la consola.' }
+    $refs = @($result | Where-Object { $_ -match '^VBR_SHA256=[0-9a-f]{64}$' })
+    if ($refs.Count -eq 1) { return $refs[0].Substring('VBR_SHA256='.Length) }
 }
 
 if ($MyInvocation.InvocationName -ne '.') { Invoke-VeeamSetup }

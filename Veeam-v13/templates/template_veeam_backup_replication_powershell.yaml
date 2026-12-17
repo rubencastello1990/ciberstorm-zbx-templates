@@ -18,9 +18,10 @@ zabbix_export:
           Professional services and more information: https://www.ciberstorm.com
           Community templates: https://github.com/rubencastello1990/ciberstorm-zbx-templates
 
-        Revision 0.4.1 for VBR 13.2 on Windows:
+        Revision 0.4.2 for VBR 13.2 on Windows:
           Run Install-VeeamZabbix.ps1 -CheckOnly before installation. The installer
-          detects the agent service and paths. Manual setup is described below.
+          detects the agent service, paths and local VBR certificate. Use the installer
+          for automatic trust. The manual examples below use native Veeam validation.
           Deploy both fixed UserParameters. The separate six-hour VM inventory
           covers powered-on VMware and Hyper-V VMs. Review veeam.ps.inventory.status
           and the VM dashboard page before enabling notification actions.
@@ -45,7 +46,7 @@ zabbix_export:
         until the next successful read. Check the timestamp before using old values.
       vendor:
         name: CiberStorm
-        version: 0.4.1
+        version: 0.4.2
       groups:
         - name: Templates/Applications
       items:

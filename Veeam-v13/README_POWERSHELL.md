@@ -1,17 +1,17 @@
-# Veeam Backup & Replication por PowerShell · 0.4.1
+# Veeam Backup & Replication por PowerShell · 0.4.2
 
 Para **VBR 13.2 en Windows y Zabbix 7.4**. El mismo script atiende dos claves pasivas fijas. `veeam.ps.metrics` consulta trabajos, servicios, licencia y repositorios cada cinco minutos. `veeam.ps.inventory` ejecuta la comprobación de VM cada seis horas en un proceso independiente. No requiere una tarea programada.
 
-## Instalación o actualización a 0.4.1
+## Instalación o actualización a 0.4.2
 
-Esta revisión añade `Install-VeeamZabbix.ps1` y mejora el diagnóstico de confianza TLS. Mantiene los identificadores, las claves, las tres alertas de VM y las dos páginas del panel. El instalador solo actúa en el servidor Windows donde lo ejecutas. La importación del YAML se realiza en Zabbix.
+La versión 0.4.2 obtiene automáticamente la huella del certificado local para las dos consultas de Zabbix. Ejecuta `Install-VeeamZabbix.ps1` desde una cuenta que pueda abrir Veeam en ese equipo. Mantiene los identificadores, las claves, las tres alertas de VM y las dos páginas del panel. El instalador solo actúa en el servidor Windows donde lo ejecutas. La importación del YAML se realiza en Zabbix.
 
 ### 1. Comprobar el paquete
 
-Descarga el ZIP 0.4.1 indicado en el [repositorio](https://github.com/rubencastello1990/ciberstorm-zbx-templates/tree/main/Veeam-v13). Compara su SHA-256 con el publicado en el README del repositorio. Revisa el instalador antes de ejecutarlo. Si Windows marca la descarga como procedente de Internet, desbloquea únicamente el ZIP verificado antes de extraerlo. Si ya lo extrajiste, puedes desbloquear únicamente el instalador verificado con `Unblock-File -LiteralPath .\Install-VeeamZabbix.ps1`. El instalador comprueba el SHA-256 del colector antes de desbloquear la copia de destino. Los scripts del paquete no tienen firma Authenticode. Si la organización exige firma, sigue el procedimiento de firma y aprobación interno, incluida la actualización del hash al firmar el colector. No relajes las directivas de ejecución.
+Descarga el ZIP 0.4.2 indicado en el [repositorio](https://github.com/rubencastello1990/ciberstorm-zbx-templates/tree/main/Veeam-v13). Compara su SHA-256 con el publicado en el README del repositorio. Revisa el instalador antes de ejecutarlo. Si Windows marca la descarga como procedente de Internet, desbloquea únicamente el ZIP verificado antes de extraerlo. Si ya lo extrajiste, puedes desbloquear únicamente el instalador verificado con `Unblock-File -LiteralPath .\Install-VeeamZabbix.ps1`. El instalador comprueba el SHA-256 del colector antes de desbloquear la copia de destino. Los scripts del paquete no tienen firma Authenticode. Si la organización exige firma, sigue el procedimiento de firma y aprobación interno, incluida la actualización del hash al firmar el colector. No relajes las directivas de ejecución.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.4.1.zip
+Get-FileHash -Algorithm SHA256 .\CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.4.2.zip
 ```
 
 ### 2. Revisar las rutas sin instalar
@@ -40,31 +40,47 @@ Ejemplos de selección para servidores con más de una instalación o rutas pers
 
 ### 3. Instalar en una ventana de mantenimiento
 
-Exporta primero la plantilla y revisa los requisitos de permisos de esta guía. Abre PowerShell x64 como administrador. Repite los parámetros de selección necesarios. Elige la instalación normal o la variante con certificado del apartado siguiente.
+Exporta primero la plantilla y revisa los requisitos de permisos de esta guía. Abre PowerShell x64 como administrador. Repite los parámetros de selección necesarios. La instalación normal activa la detección automática de la huella.
 
 ```powershell
 .\Install-VeeamZabbix.ps1
 ```
 
-El instalador actualiza desde 0.1.0, 0.2.0, 0.3.0 o 0.4.0. Sustituye las dos definiciones gestionadas por las del paquete, incluidos sus argumentos, y añade las que falten. Revisa antes las opciones personalizadas. Establece `Timeout=30` una sola vez. Este valor puede afectar a otras comprobaciones del agente. Guarda los ficheros que vaya a modificar en `%ProgramFiles%\CiberStorm\VeeamZabbix\Backups` con un directorio por operación y un `manifest.json`. Protege las copias porque pueden incluir configuración sensible. Valida con `-T` y reinicia únicamente el agente seleccionado si cambió su configuración. Repetir con los mismos archivos no provoca otro reinicio.
+El instalador actualiza desde 0.1.0, 0.2.0, 0.3.0, 0.4.0 o 0.4.1. Sustituye las dos definiciones gestionadas por las del paquete, incluidos sus argumentos, y añade las que falten. Revisa antes las opciones personalizadas. Establece `Timeout=30` una sola vez. Este valor puede afectar a otras comprobaciones del agente. Guarda los ficheros que vaya a modificar en `%ProgramFiles%\CiberStorm\VeeamZabbix\Backups` con un directorio por operación y un `manifest.json`. Protege las copias porque pueden incluir configuración sensible. Valida con `-T` y reinicia únicamente el agente seleccionado si cambió su configuración. Repetir con los mismos archivos no provoca otro reinicio.
 
-### 4. Confianza inicial del certificado de Veeam
+### 4. Confianza automática para Veeam 13.2
 
-Si tu usuario conecta y el agente devuelve un error TLS, revisa el registro de su cuenta. Con `LocalSystem` puede estar en `C:\ProgramData\Veeam\Backup\PowerShell\VeeamPowerShell_System.log`. Si aparece `Trusted certificates list is empty` y una petición de confirmación en modo no interactivo, comprueba el certificado real en la consola autorizada de Veeam antes de continuar. En PowerShell 7 conectado al servidor correcto puedes consultar sus datos.
+**Desde la 0.4.1 vuelve a ejecutar el instalador completo.** La copia del certificado en el almacén de Windows podía quedar registrada aunque Veeam siguiera pidiendo confirmación a `LocalSystem`. En la 0.4.2 se actualizan el colector y las dos claves. No hace falta abrir una consola como SYSTEM, crear tareas, copiar certificados al registro ni cambiar la cuenta del servicio. El instalador conserva los certificados que ya existían.
+
+**Durante la instalación**
+
+1. El instalador consulta `Get-VBRSecurityOptions` con la identidad que lo ejecuta, en una sesión local de PowerShell 7 con la validación normal de Veeam. Lee `Certificate.ThumbprintSha256`. Usa una cuenta autorizada que ya conecte con el VBR de ese servidor.
+2. En una instalación nueva, si esa consulta no obtiene una referencia, busca el certificado predeterminado de Veeam con asunto `CN=Veeam Backup Server Certificate`, vigente y con clave privada local, en los almacenes `My` y `Veeam Backup and Replication` del equipo. Solo se permite una huella distinta. No se exportan claves. Si no hay una referencia inequívoca, avisa y conserva la validación nativa, sin aceptación automática.
+3. En una actualización conserva la huella ya configurada. Si Veeam informa de otra, detiene el cambio hasta verificar la renovación. El parámetro opcional `-TrustSha256` permite seleccionar una huella verificada. Si hay huellas contradictorias en las dos claves, revisa antes la configuración.
+4. Comprueba por TLS la huella SHA-256 y la vigencia en `127.0.0.1:443` antes de reiniciar. Si la comprobación falla, intenta revertir los archivos. Con una referencia válida guarda el argumento fijo `-TrustSha256` en ambas claves del agente. La huella es propia del servidor. No copies el fichero generado a otros clientes.
+
+**Durante cada consulta**
+
+El colector comprueba el certificado local cuando hay huella configurada. Intenta la conexión normal. Solo ante un error TLS y tras comprobar otra vez el certificado permite un único reintento local con `Connect-VBRServer -ForceAcceptTlsCertificate`. Luego comprueba que la propia sesión VBR informe de la misma huella antes de consultar trabajos, repositorios o inventario. Si la comprobación falla, descarta esa lectura y avisa. Los rechazos de acceso y los tiempos de espera no activan por sí mismos la aceptación.
+
+El parámetro de Veeam acepta el certificado presentado y no permite pasarle una huella. La comprobación previa y la conexión de Veeam son operaciones separadas. Un cambio entre ambas podría llegar a aceptarse antes de la comprobación posterior. Limita la instalación al propio servidor VBR, protege el puerto local y los archivos del agente. No se cambia la validación TLS global de Windows. La 0.4.2 no depende de que Veeam recuerde la aceptación entre consultas.
+
+**Renovación y excepciones**
+
+Si el certificado cambia, confirma la nueva huella por un canal de confianza. Desde una consola Veeam autorizada del servidor correcto puedes consultar los datos con el siguiente comando.
 
 ```powershell
-(Get-VBRSecurityOptions).Certificate | Format-List SubjectName,NotBefore,NotAfter,Thumbprint,ThumbprintSha256
+(Get-VBRSecurityOptions).Certificate | Format-List SubjectName,NotBefore,NotAfter,ThumbprintSha256
 ```
 
-Compara `Thumbprint` con la huella del registro y confirma `ThumbprintSha256` por un canal de confianza. Usa los 64 dígitos hexadecimales de **ese servidor**. Nunca reutilices la huella de otro cliente. Repite los parámetros de selección del agente si hacen falta.
+Solo si necesitas renovar la referencia o no hay detección automática, indica los 64 dígitos hexadecimales de la huella verificada. Repite los parámetros de selección del agente si hacen falta.
 
 ```powershell
 $huella = Read-Host 'SHA-256 del certificado verificado de este servidor'
-.\Install-VeeamZabbix.ps1 -CheckOnly -TrustSha256 $huella
 .\Install-VeeamZabbix.ps1 -TrustSha256 $huella
 ```
 
-Sin `-TrustSha256` se conserva la confianza actual. Con el parámetro, busca una coincidencia vigente en el almacén `Veeam Backup and Replication` del usuario o equipo, o en `LocalMachine\My`. Copia solo el certificado público al almacén de Veeam del SID que ejecuta el servicio, mediante la API de Windows. El perfil debe estar cargado. La confianza afecta a los procesos de Veeam de esa cuenta. No copia claves privadas ni cambia las raíces del equipo, las credenciales, el rol, la MFA ni la validación TLS de cada sondeo. Si el certificado se renueva, verifica la nueva huella y revisa la confianza antigua. Si falta el certificado local, comprueba su origen desde la consola del mismo servidor. Esta integración con el almacén de Veeam requiere validación en el piloto.
+El modo `-CheckOnly` sigue siendo estático. No abre conexiones TLS ni consulta las opciones de seguridad de Veeam. Por ello, la configuración final y el reinicio pueden depender de la detección en la instalación real.
 
 ### 5. Comprobar el resultado
 
@@ -78,7 +94,7 @@ Si `Server` permite explícitamente `127.0.0.1` o `localhost` sin cifrado, el in
 
 Los códigos corresponden a ejecutar el instalador en un proceso con `-File`. En Zabbix abre **Data collection → Hosts → Items**, pulsa el nombre azul **Get metrics** y después **Test → Get value**. Comprueba `script_version`, `veeam.powershell.connected` y `error`. Repite para `veeam.ps.inventory`. Sigue la prueba de aceptación después de importar el YAML. No publiques los JSON completos.
 
-**Reversión local.** Ante un fallo durante los cambios, el instalador intenta restaurar los archivos y recuperar el servicio si intentó reiniciarlo. Para una reversión posterior usa `manifest.json`, restaura cada `Backup` en su `Path` y retira únicamente los archivos nuevos con `Backup` nulo tras revisar el contenido. Valida y reinicia el mismo servicio. El MSI y la confianza concedida explícitamente son operaciones independientes. Si procede retirarlos, revisa su uso por otras aplicaciones y quita solo el certificado añadido del almacén de Veeam de la cuenta correspondiente.
+**Reversión local.** Ante un fallo durante los cambios, el instalador intenta restaurar los archivos y recuperar el servicio si intentó reiniciarlo. Para una reversión posterior usa `manifest.json`, restaura cada `Backup` en su `Path` y retira únicamente los archivos nuevos con `Backup` nulo tras revisar el contenido. Valida y reinicia el mismo servicio. La reversión de los ficheros no desinstala el MSI ni modifica el almacén de certificados de Windows.
 
 ## Protección de máquinas virtuales
 
@@ -127,7 +143,7 @@ Abre **Monitorización → Equipos** y selecciona el panel **Veeam · Copias y s
 - Comprueba que el nombre sea `Veeam Backup and Replication by PowerShell` y el UUID sea `7cea4b1930f14e70b1fe8cc2af7998a5`. Si la plantilla tiene personalizaciones, compara la vista previa. La actualización afecta a todos los hosts vinculados.
 - Elige un piloto con trabajos y repositorios conocidos. Anota sus últimos resultados y el espacio disponible. Para aislar la prueba del resto de clientes usa una instancia de pruebas o valida el script y la clave en el piloto antes de la importación general.
 - En el servidor Windows de Veeam deben estar instalados la consola de la misma versión y PowerShell 7 x64. La guía para la build 13.2.0.193 especifica **7.6.3**. El colector comprueba esa versión como mínimo en la vía moderna.
-- Veeam documenta el rol **Backup Administrator** para ejecutar sus cmdlets en Windows. Es un permiso amplio. Verifica la identidad efectiva del servicio con el responsable de Veeam antes del piloto. Evita elevar los permisos del agente de forma indiscriminada. Si su identidad no está autorizada, detén la implantación en ese host. La confianza inicial solo se modifica si indicas una huella verificada.
+- Veeam documenta el rol **Backup Administrator** para ejecutar sus cmdlets en Windows. Es un permiso amplio. Verifica la identidad efectiva del servicio con el responsable de Veeam antes del piloto. Evita elevar los permisos del agente de forma indiscriminada. Si su identidad no está autorizada, detén la implantación en ese host. El instalador configura la huella automáticamente cuando dispone de una referencia fiable.
 
 Desde PowerShell, comprueba los requisitos y la cuenta de ejecución sin mostrar contraseñas.
 
@@ -139,7 +155,7 @@ Get-CimInstance Win32_Service | Where-Object Name -Like 'Zabbix Agent*' | Select
 
 ## Importar el YAML y alternativa de instalación manual
 
-Tras utilizar el instalador realiza el paso 1 y pasa a la prueba de aceptación. Los pasos 2 a 5 permiten instalar manualmente.
+Tras utilizar el instalador realiza el paso 1 y pasa a la prueba de aceptación. Los pasos 2 a 5 permiten instalar manualmente con validación nativa de Veeam. Para mantener la confianza automática usa el instalador y conserva las dos líneas generadas.
 
 1. En Zabbix, importa [la plantilla](templates/template_veeam_backup_replication_powershell.yaml) en **Recopilación de datos → Plantillas**. Activa **Actualizar existentes** y **Crear nuevos**. Deja **Eliminar ausentes** desmarcado. Conserva los vínculos. La vista previa debe mantener los identificadores existentes y añadir los nuevos ítems, el descubrimiento de VM y la página del dashboard. Incluye los dashboards en las opciones de importación. Cancela si propone duplicar la plantilla o borrar entidades.
 2. En cada servidor 13.2, copia [el script](scripts/veeam-ps-metrics.ps1) a `C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1`. Verifica el hash del script y desbloquea solo el archivo verificado si Windows lo ha marcado como descarga. Restringe la escritura a administradores. Respeta la política de firma de scripts de la organización.
@@ -178,13 +194,13 @@ El JSON completo incluye datos de infraestructura. Evita publicarlo. Confirma do
 
 | Clave o comprobación | Resultado esperado |
 |---|---|
-| `veeam.ps.collector.version` y `veeam.ps.runtime.version` | 0.4.1 y PowerShell 7.6.3 o posterior en el piloto |
+| `veeam.ps.collector.version` y `veeam.ps.runtime.version` | 0.4.2 y PowerShell 7.6.3 o posterior en el piloto |
 | `veeam.ps.get_vbr_job.available` y `veeam.ps.connection` | Ambas a 1. La segunda mide si se abrió la sesión en ese sondeo |
 | `veeam.ps.errors` | Vacío |
 | Trabajos y repositorios | Totales, último resultado y espacio libre contrastados con la consola. Comprueba también un ítem con histórico previo |
 | Licencia y soporte | Fechas y días coherentes con la licencia real. 99999 indica fecha no disponible o cmdlet antiguo sin soporte |
 
-Ejecuta `veeam.ps.inventory` con **Ejecutar ahora**. Espera al descubrimiento de las VM y repite la operación para alimentar los ítems nuevos. Comprueba el estado de la consulta y contrasta una VM con copia reciente, otra sin copia y una con Warning si existen. Verifica que una VM apagada no genere un problema. Hay que comprobar la importación y la cobertura real en un piloto. La validación local utiliza datos ficticios.
+Ejecuta `veeam.ps.inventory` con **Ejecutar ahora**. Espera al descubrimiento de las VM y repite la operación para alimentar los ítems nuevos. Comprueba el estado de la consulta y contrasta una VM con copia reciente, otra sin copia y una con Warning si existen. Verifica que una VM apagada no genere un problema. Hay que comprobar la importación y la cobertura real en un piloto. Se han probado certificados temporales en la interfaz local de Windows y respuestas simuladas de Veeam. Queda pendiente la validación integral con un servidor VBR real y el agente del cliente.
 
 En el piloto comprueba que cada Backup Copy aparece una sola vez con su ID y su estado real, que los servicios coinciden con Windows y que el panel muestra los resultados. Para probar alertas utiliza datos simulados o un laboratorio. Evita detener servicios en un cliente.
 
@@ -193,8 +209,8 @@ En el piloto comprueba que cada Backup Copy aparece una sola vez con su ID y su 
 - **Unknown metric**. Comprueba la ruta de `Include`, la clave única y el reinicio del servicio correcto.
 - **Sin JSON**. Revisa las dos rutas, la política de ejecución y el tiempo de respuesta. Una ruta a `pwsh.exe` inexistente impide iniciar el colector. El ítem maestro tiene histórico desactivado.
 - **runtime / module**. Comprueba PowerShell x64, la consola, su módulo y el entorno del servicio tras la actualización.
-- **connect**. El proceso abre una sesión local con `Connect-VBRServer -Server localhost` usando la identidad actual y la cierra al terminar. Comprueba el servicio Veeam, la autenticación, el rol y la confianza del certificado bajo esa identidad. El proceso no acepta certificados automáticamente. Los 10 segundos de espera de sesión bloqueada no limitan la duración total del proceso.
-- **jobs / backup_copy / repositories / license / job_session**. Contrasta la consulta indicada con la consola. En 0.4.1 una lectura fallida omite los campos afectados. Zabbix descarta las muestras ausentes y conserva el último valor válido. Revisa su fecha y los errores antes de interpretarlo. Un inventario vacío obtenido correctamente sí devuelve cero.
+- **connect**. Revisa `veeam.powershell.tls_mode` en `veeam.ps.metrics`. `native` utiliza la validación normal de Veeam, `pinned` comprueba la huella y `pinned-retry` indica que se intentó aceptar el certificado tras verificarlo. Confirma también `connected` y `error`. Si usas `LocalSystem`, el registro puede estar en `C:\ProgramData\Veeam\Backup\PowerShell\VeeamPowerShell_System.log`. Verifica el puerto 443 local, la vigencia y huella, la autenticación y el rol.
+- **jobs / backup_copy / repositories / license / job_session**. Contrasta la consulta indicada con la consola. En 0.4.2 una lectura fallida omite los campos afectados. Zabbix descarta las muestras ausentes y conserva el último valor válido. Revisa su fecha y los errores antes de interpretarlo. Un inventario vacío obtenido correctamente sí devuelve cero.
 - **Timeout**. Comprueba el tiempo desde el proxy. El histórico de sesiones sigue desactivado por defecto. El indicador opcional `-CollectSessions` puede encarecer la consulta. Con pruebas lentas, déjalo desactivado.
 
 La cobertura corresponde a `Get-VBRJob`, `Get-VBRBackupCopyJob` y a repositorios independientes de `Get-VBRBackupRepository`. No presupongas cobertura de políticas Agent, cinta o repositorios Scale-Out. Para trabajos sin resultado directo ni sesión local disponible se intenta `Get-VBRSession -Job … -Last` en los tipos compatibles. La disponibilidad de las capacidades en caché depende del repositorio.
