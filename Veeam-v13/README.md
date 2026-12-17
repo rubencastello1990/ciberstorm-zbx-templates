@@ -6,9 +6,18 @@ Plantillas comunitarias de CiberStorm para monitorizar Veeam Backup & Replicatio
 
 - **Recomendada:** [HTTP v13 sin sesiones](templates/template_veeam_backup_replication_http_v13_sessions_disabled.yaml). Reduce carga y ruido evitando la consulta a `/api/v1/sessions`.
 - **HTTP con sesiones:** [HTTP v13 completa](templates/template_veeam_backup_replication_http_v13.yaml). Úsala si necesitas descubrir y monitorizar sesiones recientes.
-- **Alternativa legacy:** [PowerShell](templates/template_veeam_backup_replication_powershell.yaml). Pensada para instalaciones antiguas o entornos donde la API REST no está disponible.
+- **PowerShell 0.3.0 para VBR 13.2 en Windows.** [Descarga el ZIP](https://github.com/rubencastello1990/ciberstorm-zbx-templates/raw/refs/heads/main/Veeam-v13/downloads/CiberStorm-Veeam-13.2-PowerShell-Zabbix-7.4-v0.3.0.zip) con la [plantilla](templates/template_veeam_backup_replication_powershell.yaml), el [script](scripts/veeam-ps-metrics.ps1) y el [UserParameter](zabbix_agentd.d/veeam-powershell.conf).
 
 Las dos variantes HTTP comparten nombre y UUID. Importa solamente una; importar la segunda actualiza y sustituye la configuración de la primera.
+
+## Migración a PowerShell 0.3.0
+
+El panel **Veeam · Copias y servicios** reúne los resultados de los trabajos y Backup Copy, las incidencias, los servicios críticos y el espacio libre. El colector mejora la identificación de VMware e Hyper-V y avisa cuando un repositorio deja de indicar su capacidad.
+
+1. Exporta la plantilla actual y guarda los ficheros del agente. Verifica con un piloto los [requisitos de la consola, PowerShell y la cuenta de servicio](README_POWERSHELL.md).
+2. Importa el YAML de PowerShell con **Actualizar existentes** y **Crear nuevos**, incluidos los dashboards. Mantén **Eliminar ausentes** desmarcado y conserva los vínculos. Revisa los cambios antes de confirmar porque afectan a todos los hosts de la plantilla.
+3. **Desde 0.1.0**, sustituye el script y el `UserParameter` para usar PowerShell 7 x64 y reinicia el agente. **Desde 0.2.0**, si ya usas `pwsh.exe` con `-Vbr13`, basta con sustituir el script en el servidor.
+4. Comprueba dos sondeos con `veeam.ps.connection` a 1 y `veeam.ps.errors` vacío. Contrasta los resultados y el histórico con la [prueba de aceptación](README_POWERSHELL.md#prueba-de-aceptación).
 
 ## Documentación
 

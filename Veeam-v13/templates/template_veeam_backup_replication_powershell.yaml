@@ -18,65 +18,28 @@ zabbix_export:
           Professional services and more information: https://www.ciberstorm.com
           Community templates: https://github.com/rubencastello1990/ciberstorm-zbx-templates
 
-        How it works:
-          1. Zabbix Agent or Agent2 receives the passive key veeam.ps.metrics.
-          2. Its fixed UserParameter starts veeam-ps-metrics.ps1 locally on the
-             Veeam Backup server using Windows PowerShell 5.1.
-          3. The collector loads the available Veeam PowerShell snap-in or module
-             and reads services, license, jobs and repository information.
-          4. One compressed JSON document is returned to the master item.
-          5. Dependent items and low-level discoveries extract all metrics from
-             that JSON, avoiding one PowerShell process per metric.
-          6. Unsupported cmdlets and collection failures are reported by area in
-             veeam.ps.errors without corrupting the JSON payload.
-          7. Session collection remains off by default to protect older Veeam
-             servers from slow queries and agent timeouts.
+        Revision 0.3.0 for VBR 13.2 on Windows:
+          Local Backup Copy jobs share the existing job discovery and alerts.
+          The host dashboard shows critical services, job results and free space.
+          1. Install the matching VBR console and PowerShell 7 x64 (7.6.3 baseline).
+          2. Verify the service identity can connect to the local VBR server.
+             Check Veeam permissions and certificate trust. No embedded credentials.
+          3. Copy scripts\veeam-ps-metrics.ps1 to the path below on the VBR server.
+          4. Replace the old UserParameter in the agent configuration or included file.
+             Set Timeout=30 once. Do not enable remote commands or unsafe parameters.
+             UserParameter=veeam.ps.metrics,("C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo -NoProfile -NonInteractive -File "C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1" -Vbr13)
+          5. Restart the agent and test from the Zabbix server or proxy:
+             zabbix_get -s <VEEAM_SERVER_IP> -k veeam.ps.metrics -t 30
+          6. Check veeam.ps.connection, veeam.ps.errors, job results and repositories.
+             The agent returns one JSON payload every five minutes. Session history is opt-in.
 
-        The template expects a Zabbix Agent or Agent2 UserParameter named `veeam.ps.metrics`.
-        The UserParameter must run `scripts/veeam-ps-metrics.ps1` locally on the Veeam Backup server.
-
-        Revision 0.1.0:
-          - Local PowerShell collector.
-          - Master JSON item with dependent items.
-          - Jobs discovery.
-          - Repositories discovery.
-          - License fields when `Get-VBRInstalledLicense` is available.
-
-        Quick install on the Veeam server:
-          1. Install Zabbix Agent 2 on the Veeam Backup server.
-          2. Create this folder if it does not exist:
-             C:\Program Files\Zabbix Agent 2\scripts
-          3. Copy the collector script to:
-             C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1
-          4. Create this folder if it does not exist:
-             C:\Program Files\Zabbix Agent 2\zabbix_agent2.d
-          5. Create this file:
-             C:\Program Files\Zabbix Agent 2\zabbix_agent2.d\veeam-powershell.conf
-          6. Put this content inside veeam-powershell.conf:
-             Timeout=30
-             UserParameter=veeam.ps.metrics,C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\Zabbix Agent 2\scripts\veeam-ps-metrics.ps1"
-          7. Open:
-             C:\Program Files\Zabbix Agent 2\zabbix_agent2.conf
-          8. Make sure it contains this include line:
-             Include=C:\Program Files\Zabbix Agent 2\zabbix_agent2.d\*.conf
-             If it does not, add it at the end of the file.
-          9. Restart the agent:
-             Restart-Service "Zabbix Agent 2"
-          10. Test locally on the Veeam server:
-              & "C:\Program Files\Zabbix Agent 2\zabbix_agent2.exe" -t veeam.ps.metrics
-          11. Test from Zabbix server/proxy with a longer timeout:
-              zabbix_get -s <VEEAM_SERVER_IP> -k veeam.ps.metrics -t 30
-
-        Important:
-          - If the test returns "Unknown metric veeam.ps.metrics", the agent has not loaded the UserParameter file. Check the Include line and restart the agent.
-          - If the test returns "Timeout occurred while gathering data", check Timeout=30 in the Veeam server agent config and the Zabbix server/proxy Timeout setting. The default server/proxy timeout is often too low for the first PowerShell/Veeam collection.
-          - If the test returns JSON, the agent side is OK.
-          - Do not enable EnableRemoteCommands or UnsafeUserParameters for this template.
-          - Use Windows PowerShell 5.1 64-bit because older Veeam versions often expose snap-ins/modules there.
-          - The collector does not collect recent sessions by default to avoid timeouts on older Veeam servers. Jobs and repositories are still collected.
+        Update existing objects without deleting missing ones. Keep the old Windows
+        PowerShell 5.1 command only for legacy VBR installations. See README_POWERSHELL.md.
+        If collection fails, affected inventory, counters and license dates are discarded
+        until the next successful read. Check the timestamp before using old values.
       vendor:
         name: CiberStorm
-        version: 0.1.0
+        version: 0.3.0
       groups:
         - name: Templates/Applications
       items:
@@ -111,7 +74,7 @@ zabbix_export:
               parameters:
                 - $.error
               error_handler: CUSTOM_VALUE
-              error_handler_params: ''
+              error_handler_params: 'Invalid collector JSON or missing error field.'
             - type: DISCARD_UNCHANGED_HEARTBEAT
               parameters:
                 - 1h
@@ -142,7 +105,8 @@ zabbix_export:
                 - |
                   try {
                   	var data = JSON.parse(value);
-                  	return data.veeam && data.veeam.powershell && data.veeam.powershell.get_vbr_job_available ? 1 : 0;
+                  	if (typeof data.veeam.powershell.get_vbr_job_available !== 'boolean') return null;
+                  	return data.veeam.powershell.get_vbr_job_available ? 1 : 0;
                   }
                   catch (error) {
                   	return 0;
@@ -161,6 +125,62 @@ zabbix_export:
               tags:
                 - tag: scope
                   value: availability
+        - uuid: 80b9acf327364ff09fe3b461f4e8876b
+          name: 'PowerShell: Collector version'
+          type: DEPENDENT
+          key: veeam.ps.collector.version
+          value_type: TEXT
+          description: 'Version of the local collector script.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.script_version
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: powershell
+        - uuid: 887079422f224fcd968ec5045f63de01
+          name: 'PowerShell: Runtime version'
+          type: DEPENDENT
+          key: veeam.ps.runtime.version
+          value_type: TEXT
+          description: 'Runtime used by the service, independent of the interactive console.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.powershell.version
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: powershell
+        - uuid: 9253d1ae56bb4e99a0fc77dd2968f23f
+          name: 'PowerShell: VBR connection established'
+          type: DEPENDENT
+          key: veeam.ps.connection
+          description: '1 if this poll established a VBR session, 0 if unavailable. Legacy collectors without an explicit connection are skipped. See veeam.ps.errors for details.'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var ps = JSON.parse(value).veeam.powershell;
+                  if (typeof ps.connected !== 'boolean') return null;
+                  return ps.connected ? 1 : 0;
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: powershell
         - uuid: e618601e1c374276b5864d32cf05d113
           name: 'Veeam: Version'
           type: DEPENDENT
@@ -180,6 +200,30 @@ zabbix_export:
           tags:
             - tag: component
               value: system
+        - uuid: 9420051845344089a02835bff340c592
+          name: 'Service [VeeamBackupSvc]: Status'
+          type: DEPENDENT
+          key: veeam.ps.service.backup
+          value_type: CHAR
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.services.backupStatus
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: veeam.ps.metrics
+          tags:
+            - tag: component
+              value: service
+          triggers:
+            - uuid: 5fc85fe8d5fc44f8b91fd69bf1853c82
+              expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.service.backup)<>"Running"'
+              name: 'Veeam Backup: VeeamBackupSvc is not running'
+              opdata: '{ITEM.LASTVALUE1}'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
         - uuid: c05629dc5c414418931740025e77f30e
           name: 'Services: Running'
           type: DEPENDENT
@@ -188,8 +232,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.summary.veeam_services_running
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '0'
+              error_handler: DISCARD_VALUE
           master_item:
             key: veeam.ps.metrics
           tags:
@@ -201,6 +244,9 @@ zabbix_export:
               name: 'Veeam Backup: No Veeam services are running'
               priority: HIGH
               description: 'No Windows service with name Veeam* is currently running.'
+              dependencies:
+                - name: 'Veeam Backup: VeeamBackupSvc is not running'
+                  expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.service.backup)<>"Running"'
               tags:
                 - tag: scope
                   value: availability
@@ -212,8 +258,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.summary.veeam_services_total
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '0'
+              error_handler: DISCARD_VALUE
           master_item:
             key: veeam.ps.metrics
           tags:
@@ -227,8 +272,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.summary.jobs_total
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '0'
+              error_handler: DISCARD_VALUE
           master_item:
             key: veeam.ps.metrics
           tags:
@@ -242,8 +286,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.summary.jobs_failed
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '0'
+              error_handler: DISCARD_VALUE
           master_item:
             key: veeam.ps.metrics
           tags:
@@ -257,8 +300,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.summary.jobs_warning
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '0'
+              error_handler: DISCARD_VALUE
           master_item:
             key: veeam.ps.metrics
           tags:
@@ -272,8 +314,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.summary.repositories_total
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '0'
+              error_handler: DISCARD_VALUE
           master_item:
             key: veeam.ps.metrics
           tags:
@@ -307,8 +348,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.license.expirationDate
-              error_handler: CUSTOM_VALUE
-              error_handler_params: Never
+              error_handler: DISCARD_VALUE
             - type: DISCARD_UNCHANGED_HEARTBEAT
               parameters:
                 - 1h
@@ -326,8 +366,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.license.supportExpirationDate
-              error_handler: CUSTOM_VALUE
-              error_handler_params: Never
+              error_handler: DISCARD_VALUE
             - type: DISCARD_UNCHANGED_HEARTBEAT
               parameters:
                 - 1h
@@ -342,13 +381,12 @@ zabbix_export:
           key: veeam.ps.license.days_remaining
           value_type: FLOAT
           units: d
-          description: 'Returns 99999 when license expiration cannot be collected, to avoid false expiration alerts.'
+          description: '99999 for absent expiration or unsupported cmdlet. Collection failures are discarded.'
           preprocessing:
             - type: JSONPATH
               parameters:
                 - $.license.daysRemaining
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '99999'
+              error_handler: DISCARD_VALUE
             - type: DISCARD_UNCHANGED_HEARTBEAT
               parameters:
                 - 1h
@@ -384,13 +422,12 @@ zabbix_export:
           key: veeam.ps.license.support_days_remaining
           value_type: FLOAT
           units: d
-          description: 'Returns 99999 when support expiration cannot be collected, to avoid false expiration alerts.'
+          description: '99999 for absent support expiration or unsupported cmdlet. Collection failures are discarded.'
           preprocessing:
             - type: JSONPATH
               parameters:
                 - $.license.supportDaysRemaining
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '99999'
+              error_handler: DISCARD_VALUE
             - type: DISCARD_UNCHANGED_HEARTBEAT
               parameters:
                 - 1h
@@ -421,6 +458,68 @@ zabbix_export:
                 - tag: scope
                   value: capacity
       discovery_rules:
+        - uuid: 6307aaadbb874ea796b21d6f70de1bab
+          name: 'Critical automatic Veeam services'
+          type: DEPENDENT
+          key: veeam.ps.services.discovery
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#SERVICE}'
+                value: '{$VEEAM.SERVICE.MATCHES}'
+              - macro: '{#SERVICE}'
+                value: '^VeeamBackupSvc$'
+                operator: NOT_MATCHES_REGEX
+              - macro: '{#STARTTYPE}'
+                value: '^Automatic'
+          item_prototypes:
+            - uuid: b49851b9c7234dbc84977118ed7d7ac3
+              name: 'Service [{#SERVICE}]: Status'
+              type: DEPENDENT
+              key: 'veeam.ps.service.status[{#SERVICE}]'
+              value_type: CHAR
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.services.data[?(@.name == "{#SERVICE}")].first()'
+                  error_handler: DISCARD_VALUE
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var service = JSON.parse(value);
+                      return /^Automatic/.test(service.startType) ? service.status : 'Not monitored';
+              master_item:
+                key: veeam.ps.metrics
+              tags:
+                - tag: component
+                  value: service
+              trigger_prototypes:
+                - uuid: 00d5c93557d64e18b4070b6399147f2a
+                  expression: 'count(/Veeam Backup and Replication by PowerShell/veeam.ps.service.status[{#SERVICE}],#2,"regexp","^(Stopped|Paused|StartPending|StopPending|ContinuePending|PausePending)$")=2'
+                  name: 'Veeam Backup: Service [{#SERVICE}] is not running'
+                  opdata: '{ITEM.LASTVALUE1}'
+                  priority: AVERAGE
+                  dependencies:
+                    - name: 'Veeam Backup: VeeamBackupSvc is not running'
+                      expression: 'last(/Veeam Backup and Replication by PowerShell/veeam.ps.service.backup)<>"Running"'
+                  tags:
+                    - tag: scope
+                      value: availability
+          master_item:
+            key: veeam.ps.metrics
+          lld_macro_paths:
+            - lld_macro: '{#SERVICE}'
+              path: $.name
+            - lld_macro: '{#STARTTYPE}'
+              path: $.startType
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.services.data
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
         - uuid: 70b48cd94db849718e0780841a34bf5a
           name: 'Jobs discovery'
           type: DEPENDENT
@@ -438,7 +537,7 @@ zabbix_export:
               - macro: '{#TYPE}'
                 value: '{$VEEAM.JOB.TYPE.NOT_MATCHES}'
                 operator: NOT_MATCHES_REGEX
-          description: 'Discovery of Veeam jobs collected by local PowerShell.'
+          description: 'Includes Backup Copy jobs by ID. Partial inventories are discarded.'
           item_prototypes:
             - uuid: a44601ae70934297aaa0b15c2c734a65
               name: 'Job [{#NAME}] [{#TYPE}]: Raw'
@@ -449,6 +548,7 @@ zabbix_export:
                 - type: JSONPATH
                   parameters:
                     - '$.jobs.data[?(@.id == "{#ID}")].first()'
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: veeam.ps.metrics
               tags:
@@ -465,8 +565,7 @@ zabbix_export:
                 - type: JSONPATH
                   parameters:
                     - $.lastResult
-                  error_handler: CUSTOM_VALUE
-                  error_handler_params: Unknown
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: 'veeam.ps.job.raw[{#ID}]'
               tags:
@@ -500,8 +599,7 @@ zabbix_export:
                 - type: JSONPATH
                   parameters:
                     - $.lastState
-                  error_handler: CUSTOM_VALUE
-                  error_handler_params: Unknown
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: 'veeam.ps.job.raw[{#ID}]'
               tags:
@@ -549,8 +647,7 @@ zabbix_export:
                 - type: JSONPATH
                   parameters:
                     - $.lastStartTime
-                  error_handler: CUSTOM_VALUE
-                  error_handler_params: Never
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: 'veeam.ps.job.raw[{#ID}]'
               tags:
@@ -588,11 +685,13 @@ zabbix_export:
             - lld_macro: '{#PLATFORM}'
               path: $.platform
           preprocessing:
-            - type: JSONPATH
+            - type: JAVASCRIPT
               parameters:
-                - $.jobs.data
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '[]'
+                - |
+                  var jobs = JSON.parse(value).jobs;
+                  if (!jobs || jobs.partial || !Array.isArray(jobs.data)) return null;
+                  return JSON.stringify(jobs.data);
+              error_handler: DISCARD_VALUE
             - type: DISCARD_UNCHANGED_HEARTBEAT
               parameters:
                 - 1h
@@ -619,6 +718,7 @@ zabbix_export:
                 - type: JSONPATH
                   parameters:
                     - '$.repositories.data[?(@.id == "{#ID}")].first()'
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: veeam.ps.metrics
               tags:
@@ -636,13 +736,9 @@ zabbix_export:
                 - type: JAVASCRIPT
                   parameters:
                     - |
-                      try {
-                      	var data = JSON.parse(value);
-                      	return data.freeBytes === null || typeof data.freeBytes === 'undefined' ? -1 : data.freeBytes;
-                      }
-                      catch (error) {
-                      	return -1;
-                      }
+                      var v = JSON.parse(value).freeBytes;
+                      return typeof v === 'number' && v >= 0 ? v : null;
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: 'veeam.ps.repository.raw[{#ID}]'
               tags:
@@ -660,13 +756,9 @@ zabbix_export:
                 - type: JAVASCRIPT
                   parameters:
                     - |
-                      try {
-                      	var data = JSON.parse(value);
-                      	return data.totalBytes === null || typeof data.totalBytes === 'undefined' ? -1 : data.totalBytes;
-                      }
-                      catch (error) {
-                      	return -1;
-                      }
+                      var v = JSON.parse(value).totalBytes;
+                      return typeof v === 'number' && v > 0 ? v : null;
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: 'veeam.ps.repository.raw[{#ID}]'
               tags:
@@ -674,6 +766,31 @@ zabbix_export:
                   value: repository
                 - tag: repository
                   value: '{#NAME}'
+            - uuid: c6f14e2e8b254e9fa8d609865b048959
+              name: 'Repository [{#NAME}]: Capacity available'
+              type: DEPENDENT
+              key: 'veeam.ps.repository.capacity.available[{#ID}]'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var v = JSON.parse(value).freePercent;
+                      return typeof v === 'number' && v >= 0 && v <= 100 ? 1 : 0;
+              master_item:
+                key: 'veeam.ps.repository.raw[{#ID}]'
+              tags:
+                - tag: component
+                  value: repository
+                - tag: repository
+                  value: '{#NAME}'
+              trigger_prototypes:
+                - uuid: f6bf09c3837a46bd92a9fe5983226979
+                  expression: 'count(/Veeam Backup and Replication by PowerShell/veeam.ps.repository.capacity.available[{#ID}],#2,"eq","0")=2'
+                  name: 'Veeam Backup: Repository [{#NAME}] capacity unavailable'
+                  priority: WARNING
+                  tags:
+                    - tag: scope
+                      value: availability
             - uuid: 20fb2d27c9c44203a4ad5ab95842810f
               name: 'Repository [{#NAME}]: Free space percent'
               type: DEPENDENT
@@ -684,13 +801,9 @@ zabbix_export:
                 - type: JAVASCRIPT
                   parameters:
                     - |
-                      try {
-                      	var data = JSON.parse(value);
-                      	return data.freePercent === null || typeof data.freePercent === 'undefined' ? -1 : data.freePercent;
-                      }
-                      catch (error) {
-                      	return -1;
-                      }
+                      var v = JSON.parse(value).freePercent;
+                      return typeof v === 'number' && v >= 0 && v <= 100 ? v : null;
+                  error_handler: DISCARD_VALUE
               master_item:
                 key: 'veeam.ps.repository.raw[{#ID}]'
               tags:
@@ -721,8 +834,7 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.repositories.data
-              error_handler: CUSTOM_VALUE
-              error_handler_params: '[]'
+              error_handler: DISCARD_VALUE
             - type: DISCARD_UNCHANGED_HEARTBEAT
               parameters:
                 - 1h
@@ -732,6 +844,9 @@ zabbix_export:
         - tag: target
           value: veeam
       macros:
+        - macro: '{$VEEAM.SERVICE.MATCHES}'
+          value: '^Veeam(Broker|Transport|Mount|HvIntegration)Svc$'
+          description: 'Local services with automatic startup. VeeamBackupSvc is always checked separately.'
         - macro: '{$VEEAM.JOB.NAME.MATCHES}'
           value: '.*'
           description: 'This macro is used in jobs discovery.'
@@ -759,3 +874,191 @@ zabbix_export:
         - macro: '{$VEEAM.REPOSITORY.NAME.NOT_MATCHES}'
           value: CHANGE_IF_NEEDED
           description: 'This macro is used in repositories discovery.'
+
+      dashboards:
+        - uuid: b6369caf26784a5f8ee67d4c463ddd47
+          name: 'Veeam · Copias y servicios'
+          pages:
+            - name: 'Estado del servidor'
+              widgets:
+                - type: item
+                  name: 'Conexión VBR · 1 = OK'
+                  x: '0'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.connection
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                - type: item
+                  name: 'Trabajos y copias'
+                  x: '18'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.jobs.total
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                - type: item
+                  name: 'Fallidos'
+                  x: '36'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.jobs.failed
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '1'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: 'D84343'
+                - type: item
+                  name: 'Con avisos'
+                  x: '54'
+                  y: '0'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Veeam Backup and Replication by PowerShell'
+                        key: veeam.ps.jobs.warning
+                    - type: INTEGER
+                      name: show.0
+                      value: '2'
+                    - type: INTEGER
+                      name: show.1
+                      value: '3'
+                    - type: STRING
+                      name: thresholds.0.threshold
+                      value: '1'
+                    - type: STRING
+                      name: thresholds.0.color
+                      value: 'E99B29'
+                - type: problems
+                  name: 'Incidencias activas de Veeam'
+                  x: '0'
+                  y: '3'
+                  width: '72'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: show
+                      value: '3'
+                    - type: STRING
+                      name: problem
+                      value: 'Veeam Backup:'
+                    - type: INTEGER
+                      name: show_opdata
+                      value: '2'
+                    - type: INTEGER
+                      name: show_lines
+                      value: '10'
+                - type: topitems
+                  name: 'Último resultado por trabajo · incluye Backup Copy'
+                  x: '0'
+                  y: '8'
+                  width: '39'
+                  height: '10'
+                  fields:
+                    - type: INTEGER
+                      name: layout
+                      value: '1'
+                    - type: STRING
+                      name: columns.0.items.0
+                      value: 'Job *: Last result'
+                    - type: INTEGER
+                      name: columns.0.display_value_as
+                      value: '2'
+                    - type: INTEGER
+                      name: item_ordering_order_by
+                      value: '2'
+                    - type: INTEGER
+                      name: item_ordering_limit
+                      value: '100'
+                - type: topitems
+                  name: 'Servicios críticos'
+                  x: '39'
+                  y: '8'
+                  width: '33'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: layout
+                      value: '1'
+                    - type: STRING
+                      name: columns.0.items.0
+                      value: 'Service *: Status'
+                    - type: INTEGER
+                      name: columns.0.display_value_as
+                      value: '2'
+                    - type: INTEGER
+                      name: item_ordering_order_by
+                      value: '2'
+                    - type: INTEGER
+                      name: item_ordering_limit
+                      value: '20'
+                - type: topitems
+                  name: 'Repositorios · último espacio libre conocido'
+                  x: '39'
+                  y: '13'
+                  width: '33'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: layout
+                      value: '1'
+                    - type: STRING
+                      name: columns.0.items.0
+                      value: 'Repository *: Free space percent'
+                    - type: INTEGER
+                      name: columns.0.display
+                      value: '2'
+                    - type: STRING
+                      name: columns.0.min
+                      value: '0'
+                    - type: STRING
+                      name: columns.0.max
+                      value: '100'
+                    - type: INTEGER
+                      name: columns.0.decimal_places
+                      value: '1'
+                    - type: INTEGER
+                      name: item_ordering_order_by
+                      value: '3'
+                    - type: INTEGER
+                      name: item_ordering_order
+                      value: '3'
+                    - type: INTEGER
+                      name: item_ordering_limit
+                      value: '20'
